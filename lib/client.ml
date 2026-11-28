@@ -1128,6 +1128,10 @@ include (
             String_set.empty items
       | _ -> String_set.empty
 
+    let json_has_list (json : Yojson.Safe.t) (field : string) : bool =
+      let open Yojson.Safe.Util in
+      match json |> member field with `List _ -> true | _ -> false
+
     let drop_guild_messages (c : t) (channel_ids : string list) : string list =
       let channel_ids = string_set channel_ids (fun id -> id) in
       Eio.Mutex.use_rw ~protect:true c.messages_mutex (fun () ->
@@ -1200,6 +1204,7 @@ include (
             table)
 
     let reconcile_guild (c : t) (g : Guild.t) (json : Yojson.Safe.t) : unit =
+      let open Yojson.Safe.Util in
       let guild_id = Guild.id g in
       let channels =
         string_set (Guild.channels g @ Guild.threads g) Channel.id
@@ -1227,18 +1232,28 @@ include (
       let soundboard_sounds =
         json_string_set json "soundboard_sounds" "sound_id"
       in
+      let large = json |> member "large" |> to_bool_option in
+      let member_lists_are_complete =
+        large = Some false && Intent.has_any c.intents Intent.guild_presences
+      in
       filter_guild_channels c guild_id channels;
-      filter_guild_table c.members_mutex c.members ~guild_id members;
-      filter_guild_table c.presences_mutex c.presences ~guild_id presences;
+      if member_lists_are_complete then begin
+        if json_has_list json "members" then
+          filter_guild_table c.members_mutex c.members ~guild_id members;
+        if json_has_list json "presences" then
+          filter_guild_table c.presences_mutex c.presences ~guild_id presences
+      end;
       filter_guild_table c.roles_mutex c.roles ~guild_id roles;
       filter_guild_table c.scheduled_events_mutex c.scheduled_events ~guild_id
         scheduled_events;
       filter_guild_table c.stage_instances_mutex c.stage_instances ~guild_id
         stage_instances;
-      filter_guild_table c.auto_moderation_rules_mutex c.auto_moderation_rules
-        ~guild_id auto_moderation_rules;
-      filter_guild_table c.integrations_mutex c.integrations ~guild_id
-        integrations;
+      if json_has_list json "auto_moderation_rules" then
+        filter_guild_table c.auto_moderation_rules_mutex c.auto_moderation_rules
+          ~guild_id auto_moderation_rules;
+      if json_has_list json "integrations" then
+        filter_guild_table c.integrations_mutex c.integrations ~guild_id
+          integrations;
       filter_guild_table c.voice_states_mutex c.voice_states ~guild_id
         voice_states;
       filter_guild_table c.soundboard_sounds_mutex c.soundboard_sounds ~guild_id
