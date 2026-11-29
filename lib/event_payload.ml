@@ -411,3 +411,52 @@ module Guild_soundboard_sounds_update = struct
   let sounds (t : t) : Soundboard_sound.t list = t.sounds
   let guild (t : t) : Guild.t option = t.guild
 end
+
+module Log = struct
+  type source = Client | Gateway | Shard of int
+  type t = { source : source; message : string }
+
+  let source (t : t) : source = t.source
+  let message (t : t) : string = t.message
+end
+
+module Invalidated = struct
+  type t = { reason : string }
+
+  let reason (t : t) : string = t.reason
+end
+
+module Shard_ready = struct
+  type t = { shard_id : int }
+
+  let shard_id (t : t) : int = t.shard_id
+end
+
+module Shard_resume = struct
+  type t = { shard_id : int; replayed_events : int option }
+
+  let shard_id (t : t) : int = t.shard_id
+  let replayed_events (t : t) : int option = t.replayed_events
+end
+
+module Shard_disconnect = struct
+  type t = { shard_id : int; code : int; reason : string }
+
+  let shard_id (t : t) : int = t.shard_id
+  let code (t : t) : int = t.code
+  let reason (t : t) : string = t.reason
+end
+
+module Shard_error = struct
+  type t = { shard_id : int; message : string }
+
+  let shard_id (t : t) : int = t.shard_id
+  let message (t : t) : string = t.message
+end
+
+module Shard_reconnecting = struct
+  type t = { shard_id : int; delay : float }
+
+  let shard_id (t : t) : int = t.shard_id
+  let delay (t : t) : float = t.delay
+end

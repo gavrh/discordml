@@ -1,9 +1,31 @@
 module type Client = sig
   type t
 
+  type shard_status =
+    | Shard_disconnected
+    | Shard_connecting
+    | Shard_identifying
+    | Shard_resuming
+    | Shard_ready
+    | Shard_reconnecting
+
+  type shard_info
+
+  val shard_id : shard_info -> int
+  val shard_status : shard_info -> shard_status
+  val shard_ping : shard_info -> float option
+  val shard_session_id : shard_info -> string option
   val token : t -> string option
   val create : int -> t
   val start : env:Eio_unix.Stdenv.base -> t -> string -> unit
+  val destroy : t -> unit
+  val is_ready : t -> bool
+  val ready_at : t -> float option
+  val ready_timestamp : t -> float option
+  val uptime : t -> float option
+  val ping : t -> float option
+  val shard_count : t -> int
+  val shards : t -> shard_info list
   val guild : t -> string -> Guild.t option
   val channel : t -> string -> Channel.t option
   val member : t -> guild_id:string -> user_id:string -> Member.t option
@@ -58,6 +80,20 @@ module type Client = sig
   val fetch_member : t -> guild_id:string -> user_id:string -> Member.t
   val on_ready : t -> (t -> unit) -> unit
   val on_resumed : t -> (t -> unit) -> unit
+  val on_invalidated : t -> (t -> Event_payload.Invalidated.t -> unit) -> unit
+  val on_debug : t -> (t -> Event_payload.Log.t -> unit) -> unit
+  val on_warn : t -> (t -> Event_payload.Log.t -> unit) -> unit
+  val on_error : t -> (t -> Event_payload.Log.t -> unit) -> unit
+  val on_shard_ready : t -> (t -> Event_payload.Shard_ready.t -> unit) -> unit
+  val on_shard_resume : t -> (t -> Event_payload.Shard_resume.t -> unit) -> unit
+
+  val on_shard_disconnect :
+    t -> (t -> Event_payload.Shard_disconnect.t -> unit) -> unit
+
+  val on_shard_error : t -> (t -> Event_payload.Shard_error.t -> unit) -> unit
+
+  val on_shard_reconnecting :
+    t -> (t -> Event_payload.Shard_reconnecting.t -> unit) -> unit
 
   val on_application_command_permissions_update :
     t ->
@@ -290,6 +326,7 @@ module type Client = sig
   val on_stage_instance_create : t -> (t -> unit) -> unit
   val on_stage_instance_update : t -> (t -> unit) -> unit
   val on_stage_instance_delete : t -> (t -> unit) -> unit
+
   val on_typing_start : t -> (t -> Typing.t -> unit) -> unit
   val on_user_update : t -> (t -> User.t option -> User.t -> unit) -> unit
 
@@ -311,6 +348,28 @@ end
 include (
   struct
     module String_set = Set.Make (String)
+
+    exception Destroyed
+
+    type shard_status =
+      | Shard_disconnected
+      | Shard_connecting
+      | Shard_identifying
+      | Shard_resuming
+      | Shard_ready
+      | Shard_reconnecting
+
+    type shard_info = {
+      id : int;
+      status : shard_status;
+      ping : float option;
+      session_id : string option;
+    }
+
+    let shard_id (info : shard_info) : int = info.id
+    let shard_status (info : shard_info) : shard_status = info.status
+    let shard_ping (info : shard_info) : float option = info.ping
+    let shard_session_id (info : shard_info) : string option = info.session_id
 
     type snapshot = {
       guild : Guild.t option;
@@ -425,6 +484,8 @@ include (
       mutable sw : Eio.Switch.t option; [@opaque]
       mutable env : Eio_unix.Stdenv.base option; [@opaque]
       mutable num_shards : int;
+      mutable ready_at : float option;
+      mutable stopping : bool;
       handlers :
         ( Discord_private.P_event.t,
           (t -> snapshot -> Yojson.Safe.t -> unit) list )
@@ -469,6 +530,30 @@ include (
       guild_unavailable_handlers :
         (t -> Event_payload.Guild_unavailable.t -> unit) list Atomic.t;
           [@opaque]
+      invalidated_handlers :
+        (t -> Event_payload.Invalidated.t -> unit) list Atomic.t;
+          [@opaque]
+      debug_handlers : (t -> Event_payload.Log.t -> unit) list Atomic.t;
+          [@opaque]
+      warn_handlers : (t -> Event_payload.Log.t -> unit) list Atomic.t;
+          [@opaque]
+      error_handlers : (t -> Event_payload.Log.t -> unit) list Atomic.t;
+          [@opaque]
+      shard_ready_handlers :
+        (t -> Event_payload.Shard_ready.t -> unit) list Atomic.t;
+          [@opaque]
+      shard_resume_handlers :
+        (t -> Event_payload.Shard_resume.t -> unit) list Atomic.t;
+          [@opaque]
+      shard_disconnect_handlers :
+        (t -> Event_payload.Shard_disconnect.t -> unit) list Atomic.t;
+          [@opaque]
+      shard_error_handlers :
+        (t -> Event_payload.Shard_error.t -> unit) list Atomic.t;
+          [@opaque]
+      shard_reconnecting_handlers :
+        (t -> Event_payload.Shard_reconnecting.t -> unit) list Atomic.t;
+          [@opaque]
       collectors : collector list Atomic.t; [@opaque]
       interaction_handlers : (t -> Interaction.t -> unit) list Atomic.t;
           [@opaque]
@@ -509,6 +594,54 @@ include (
     [@@deriving show]
 
     let token (c : t) : string option = c.token
+    let is_ready (c : t) : bool = c.ready_at <> None
+    let ready_at (c : t) : float option = c.ready_at
+    let ready_timestamp (c : t) : float option = c.ready_at
+
+    let uptime (c : t) : float option =
+      match c.ready_at with
+      | Some ready -> Some (Unix.gettimeofday () -. ready)
+      | None -> None
+
+    let shard_status_of_private (status : Discord_private.P_shard.status) :
+        shard_status =
+      match status with
+      | Discord_private.P_shard.Disconnected -> Shard_disconnected
+      | Discord_private.P_shard.Connecting -> Shard_connecting
+      | Discord_private.P_shard.Identifying -> Shard_identifying
+      | Discord_private.P_shard.Resuming -> Shard_resuming
+      | Discord_private.P_shard.Ready -> Shard_ready
+      | Discord_private.P_shard.Reconnecting -> Shard_reconnecting
+
+    let shard_info (shard : Discord_private.P_shard.t) : shard_info =
+      {
+        id = Discord_private.P_shard.id shard;
+        status = shard_status_of_private (Discord_private.P_shard.status shard);
+        ping = Discord_private.P_shard.ping shard;
+        session_id = Discord_private.P_shard.session_id shard;
+      }
+
+    let shards (c : t) : shard_info list =
+      Eio.Mutex.use_ro c.shards_mutex (fun () ->
+          Hashtbl.fold (fun _ shard acc -> shard_info shard :: acc) c.shards [])
+      |> List.sort (fun a b -> compare a.id b.id)
+
+    let shard_count (c : t) : int = c.num_shards
+
+    let ping (c : t) : float option =
+      let pings = List.filter_map shard_ping (shards c) in
+      match pings with
+      | [] -> None
+      | _ ->
+          Some
+            (List.fold_left ( +. ) 0. pings /. float_of_int (List.length pings))
+
+    let destroy (c : t) : unit =
+      if not c.stopping then begin
+        c.stopping <- true;
+        c.ready_at <- None;
+        match c.sw with Some sw -> Eio.Switch.fail sw Destroyed | None -> ()
+      end
 
     let guild (c : t) (gid : string) : Guild.t option =
       Eio.Mutex.use_ro c.guilds_mutex (fun () -> Hashtbl.find_opt c.guilds gid)
@@ -742,6 +875,16 @@ include (
 
     let decode_error_limit = 5
 
+    let emit_log (handlers : (t -> Event_payload.Log.t -> unit) list Atomic.t)
+        (c : t) (source : Event_payload.Log.source) (message : string) : unit =
+      let payload : Event_payload.Log.t = { source; message } in
+      List.iter
+        (fun handler ->
+          try handler c payload with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> prerr_endline ("log handler error: " ^ Printexc.to_string exn))
+        (Atomic.get handlers)
+
     let log_decode_error (c : t) (name : string) (msg : string) : unit =
       let rec log () =
         let logged = Atomic.get c.decode_errors in
@@ -753,7 +896,11 @@ include (
         else if List.length same_name >= decode_error_limit then ()
         else if
           Atomic.compare_and_set c.decode_errors logged ((name, msg) :: logged)
-        then prerr_endline (name ^ " decode failed: " ^ msg)
+        then begin
+          prerr_endline (name ^ " decode failed: " ^ msg);
+          emit_log c.warn_handlers c Event_payload.Log.Gateway
+            (name ^ " decode failed: " ^ msg)
+        end
         else log ()
       in
       log ()
@@ -2113,6 +2260,57 @@ include (
         (unit -> unit) list =
       actions_of_handlers (Atomic.get handlers) f
 
+    let dispatch_shard_event ~sw (c : t) (shard : Discord_private.P_shard.t)
+        (event : Discord_private.P_shard.event) : unit =
+      let shard_id = Discord_private.P_shard.id shard in
+      let run_actions name actions =
+        fork_event_worker ~sw ~event:name actions
+      in
+      match event with
+      | Discord_private.P_shard.Shard_ready ->
+          let payload : Event_payload.Shard_ready.t = { shard_id } in
+          run_actions "SHARD_READY"
+            (handler_actions c.shard_ready_handlers (fun f -> f c payload))
+      | Discord_private.P_shard.Shard_resumed replayed_events ->
+          let payload : Event_payload.Shard_resume.t =
+            { shard_id; replayed_events }
+          in
+          run_actions "SHARD_RESUME"
+            (handler_actions c.shard_resume_handlers (fun f -> f c payload))
+      | Discord_private.P_shard.Shard_disconnected { code; reason } ->
+          let payload : Event_payload.Shard_disconnect.t =
+            { shard_id; code; reason }
+          in
+          run_actions "SHARD_DISCONNECT"
+            (handler_actions c.shard_disconnect_handlers (fun f -> f c payload))
+      | Discord_private.P_shard.Shard_error { message } ->
+          let payload : Event_payload.Shard_error.t = { shard_id; message } in
+          run_actions "SHARD_ERROR"
+            (handler_actions c.shard_error_handlers (fun f -> f c payload))
+      | Discord_private.P_shard.Shard_reconnecting { delay } ->
+          let payload : Event_payload.Shard_reconnecting.t =
+            { shard_id; delay }
+          in
+          run_actions "SHARD_RECONNECTING"
+            (handler_actions c.shard_reconnecting_handlers (fun f ->
+                 f c payload))
+      | Discord_private.P_shard.Shard_invalidated reason ->
+          let payload : Event_payload.Invalidated.t = { reason } in
+          run_actions "INVALIDATED"
+            (handler_actions c.invalidated_handlers (fun f -> f c payload))
+      | Discord_private.P_shard.Shard_debug message ->
+          let payload : Event_payload.Log.t =
+            { source = Event_payload.Log.Shard shard_id; message }
+          in
+          run_actions "DEBUG"
+            (handler_actions c.debug_handlers (fun f -> f c payload))
+      | Discord_private.P_shard.Shard_warn message ->
+          let payload : Event_payload.Log.t =
+            { source = Event_payload.Log.Shard shard_id; message }
+          in
+          run_actions "WARN"
+            (handler_actions c.warn_handlers (fun f -> f c payload))
+
     let dispatch_message_update ~sw (c : t) (json : Yojson.Safe.t) : unit =
       match Message_update.of_yojson json with
       | Error msg -> log_decode_error c "MESSAGE_UPDATE" msg
@@ -2455,6 +2653,39 @@ include (
 
     let on_resumed (c : t) (f : t -> unit) : unit =
       add_untyped_handler c Discord_private.P_event.Resumed f
+
+    let on_invalidated (c : t) (f : t -> Event_payload.Invalidated.t -> unit) :
+        unit =
+      add_typed c.invalidated_handlers f
+
+    let on_debug (c : t) (f : t -> Event_payload.Log.t -> unit) : unit =
+      add_typed c.debug_handlers f
+
+    let on_warn (c : t) (f : t -> Event_payload.Log.t -> unit) : unit =
+      add_typed c.warn_handlers f
+
+    let on_error (c : t) (f : t -> Event_payload.Log.t -> unit) : unit =
+      add_typed c.error_handlers f
+
+    let on_shard_ready (c : t) (f : t -> Event_payload.Shard_ready.t -> unit) :
+        unit =
+      add_typed c.shard_ready_handlers f
+
+    let on_shard_resume (c : t) (f : t -> Event_payload.Shard_resume.t -> unit)
+        : unit =
+      add_typed c.shard_resume_handlers f
+
+    let on_shard_disconnect (c : t)
+        (f : t -> Event_payload.Shard_disconnect.t -> unit) : unit =
+      add_typed c.shard_disconnect_handlers f
+
+    let on_shard_error (c : t) (f : t -> Event_payload.Shard_error.t -> unit) :
+        unit =
+      add_typed c.shard_error_handlers f
+
+    let on_shard_reconnecting (c : t)
+        (f : t -> Event_payload.Shard_reconnecting.t -> unit) : unit =
+      add_typed c.shard_reconnecting_handlers f
 
     let on_application_command_permissions_update (c : t)
         (f :
@@ -3571,6 +3802,8 @@ include (
         sw = None;
         env = None;
         num_shards = 0;
+        ready_at = None;
+        stopping = false;
         handlers = Atomic.make (Hashtbl.create 0);
         message_handlers = Atomic.make [];
         message_update_handlers = Atomic.make [];
@@ -3588,6 +3821,15 @@ include (
         sticker_delete_handlers = Atomic.make [];
         guild_available_handlers = Atomic.make [];
         guild_unavailable_handlers = Atomic.make [];
+        invalidated_handlers = Atomic.make [];
+        debug_handlers = Atomic.make [];
+        warn_handlers = Atomic.make [];
+        error_handlers = Atomic.make [];
+        shard_ready_handlers = Atomic.make [];
+        shard_resume_handlers = Atomic.make [];
+        shard_disconnect_handlers = Atomic.make [];
+        shard_error_handlers = Atomic.make [];
+        shard_reconnecting_handlers = Atomic.make [];
         collectors = Atomic.make [];
         interaction_handlers = Atomic.make [];
         command_handlers = Atomic.make (Hashtbl.create 0);
@@ -3602,178 +3844,206 @@ include (
     let start ~(env : Eio_unix.Stdenv.base) (c : t) (token : string) : unit =
       let net = Eio.Stdenv.net env in
       let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run @@ fun sw ->
       c.token <- Some token;
-      c.sw <- Some sw;
-      c.env <- Some env;
+      c.stopping <- false;
+      Fun.protect
+        ~finally:(fun () ->
+          c.sw <- None;
+          c.env <- None)
+        (fun () ->
+          try
+            Eio.Switch.run @@ fun sw ->
+            c.sw <- Some sw;
+            c.env <- Some env;
 
-      let rest = Rest.create ~sw ~net ~clock ~token in
-      c.rest <- Some rest;
-      let info = Rest.gateway_bot rest in
-      c.num_shards <- info.shards;
-      let session_limit_waited = ref false in
-      let open Yojson.Safe.Util in
-      let dispatch (name : string) (json : Yojson.Safe.t) : unit =
-        match Discord_private.P_event.of_string name with
-        | None -> ()
-        | Some Discord_private.P_event.Message_create -> (
-            match Message.of_yojson json with
-            | Ok message ->
-                cache_message c message;
-                put_user c (Message.author message);
-                List.iter (put_user c) (Message.mentions message);
-                (match (Message.member message, Message.guild_id message) with
-                | Some member, Some guild_id ->
-                    put_member c guild_id (User.id (Member.user member)) member
-                | _ -> ());
-                update_channel_last_message_id c
-                  (Message.channel_id message)
-                  (Message.id message);
-                refresh_message_reactions c message;
-                fork_event_worker ~sw ~event:"MESSAGE_CREATE"
-                  (handler_actions c.message_handlers (fun f -> f c message))
-            | Error msg -> log_decode_error c "MESSAGE_CREATE" msg)
-        | Some Discord_private.P_event.Message_update ->
-            dispatch_message_update ~sw c json
-        | Some Discord_private.P_event.Message_delete ->
-            dispatch_message_delete ~sw c json
-        | Some Discord_private.P_event.Message_delete_bulk ->
-            dispatch_message_delete_bulk ~sw c json
-        | Some
-            (( Discord_private.P_event.Message_reaction_add
-             | Discord_private.P_event.Message_reaction_remove ) as event) ->
-            dispatch_reaction ~sw c event json
-        | Some Discord_private.P_event.Message_reaction_remove_all ->
-            dispatch_reaction_remove_all ~sw c json
-        | Some Discord_private.P_event.Message_reaction_remove_emoji ->
-            dispatch_reaction_remove_emoji ~sw c json
-        | Some event ->
-            let snap = snapshot_event c event json in
-            cache_event c event json;
-            route_voice_event c event json;
-            (match event with
-            | Discord_private.P_event.Ready -> (
-                match User.of_yojson (json |> member "user") with
-                | Ok user -> c.user <- Some user
-                | Error _ -> ())
-            | _ -> ());
-            let unavailable =
-              json |> member "unavailable" |> to_bool_option
-              |> Option.value ~default:false
-            in
-            let guild_id = json |> member "id" |> to_string_option in
-            let unavailable_actions guild_id =
-              let payload : Event_payload.Guild_unavailable.t =
-                { id = guild_id; guild = snap.guild }
-              in
-              handler_actions c.guild_unavailable_handlers (fun f ->
-                  f c payload)
-            in
-            let availability_actions =
-              match event with
-              | Discord_private.P_event.Guild_create when unavailable -> (
-                  match guild_id with
-                  | Some guild_id ->
-                      if mark_unavailable c guild_id then
-                        unavailable_actions guild_id
-                      else []
-                  | None -> [])
-              | Discord_private.P_event.Guild_create -> (
-                  match guild_id with
-                  | Some guild_id ->
-                      if mark_available c guild_id then
-                        match guild c guild_id with
-                        | Some g ->
-                            handler_actions c.guild_available_handlers (fun f ->
-                                f c g)
-                        | None -> []
-                      else []
-                  | None -> [])
-              | Discord_private.P_event.Guild_delete -> (
-                  match guild_id with
-                  | Some guild_id ->
-                      if unavailable then
-                        if mark_unavailable c guild_id then
-                          unavailable_actions guild_id
-                        else []
-                      else begin
-                        ignore (mark_available c guild_id);
-                        []
-                      end
-                  | None -> [])
-              | _ -> []
-            in
-            let diff_actions =
-              match event with
-              | Discord_private.P_event.Guild_emojis_update -> (
-                  match json |> member "guild_id" |> to_string_option with
-                  | Some _ -> (
-                      match
-                        decode_list_opt c "GUILD_EMOJIS_UPDATE" Emoji.of_yojson
-                          json "emojis"
-                      with
-                      | Some current ->
-                          emoji_diff_actions c ~old:snap.emojis ~current
-                      | None -> [])
-                  | None -> [])
-              | Discord_private.P_event.Guild_stickers_update -> (
-                  match json |> member "guild_id" |> to_string_option with
-                  | Some _ -> (
-                      match
-                        decode_list_opt c "GUILD_STICKERS_UPDATE"
-                          Sticker.of_yojson json "stickers"
-                      with
-                      | Some current ->
-                          sticker_diff_actions c ~old:snap.stickers ~current
-                      | None -> [])
-                  | None -> [])
-              | _ -> []
-            in
-            let generic_actions =
-              match event with
-              | Discord_private.P_event.Guild_create when unavailable -> []
-              | _ ->
-                  let handlers =
-                    match Hashtbl.find_opt (Atomic.get c.handlers) event with
-                    | Some l -> l
-                    | None -> []
+            let rest = Rest.create ~sw ~net ~clock ~token in
+            c.rest <- Some rest;
+            let info = Rest.gateway_bot rest in
+            c.num_shards <- info.shards;
+            let session_limit_waited = ref false in
+            let open Yojson.Safe.Util in
+            let dispatch (name : string) (json : Yojson.Safe.t) : unit =
+              match Discord_private.P_event.of_string name with
+              | None -> ()
+              | Some Discord_private.P_event.Message_create -> (
+                  match Message.of_yojson json with
+                  | Ok message ->
+                      cache_message c message;
+                      put_user c (Message.author message);
+                      List.iter (put_user c) (Message.mentions message);
+                      (match
+                         (Message.member message, Message.guild_id message)
+                       with
+                      | Some member, Some guild_id ->
+                          put_member c guild_id
+                            (User.id (Member.user member))
+                            member
+                      | _ -> ());
+                      update_channel_last_message_id c
+                        (Message.channel_id message)
+                        (Message.id message);
+                      refresh_message_reactions c message;
+                      fork_event_worker ~sw ~event:"MESSAGE_CREATE"
+                        (handler_actions c.message_handlers (fun f ->
+                             f c message))
+                  | Error msg -> log_decode_error c "MESSAGE_CREATE" msg)
+              | Some Discord_private.P_event.Message_update ->
+                  dispatch_message_update ~sw c json
+              | Some Discord_private.P_event.Message_delete ->
+                  dispatch_message_delete ~sw c json
+              | Some Discord_private.P_event.Message_delete_bulk ->
+                  dispatch_message_delete_bulk ~sw c json
+              | Some
+                  (( Discord_private.P_event.Message_reaction_add
+                   | Discord_private.P_event.Message_reaction_remove ) as event)
+                ->
+                  dispatch_reaction ~sw c event json
+              | Some Discord_private.P_event.Message_reaction_remove_all ->
+                  dispatch_reaction_remove_all ~sw c json
+              | Some Discord_private.P_event.Message_reaction_remove_emoji ->
+                  dispatch_reaction_remove_emoji ~sw c json
+              | Some event ->
+                  let snap = snapshot_event c event json in
+                  cache_event c event json;
+                  route_voice_event c event json;
+                  (match event with
+                  | Discord_private.P_event.Ready ->
+                      (match User.of_yojson (json |> member "user") with
+                      | Ok user -> c.user <- Some user
+                      | Error _ -> ());
+                      if c.ready_at = None then
+                        c.ready_at <- Some (Unix.gettimeofday ())
+                  | _ -> ());
+                  let unavailable =
+                    json |> member "unavailable" |> to_bool_option
+                    |> Option.value ~default:false
                   in
-                  actions_of_handlers handlers (fun f -> f c snap json)
+                  let guild_id = json |> member "id" |> to_string_option in
+                  let unavailable_actions guild_id =
+                    let payload : Event_payload.Guild_unavailable.t =
+                      { id = guild_id; guild = snap.guild }
+                    in
+                    handler_actions c.guild_unavailable_handlers (fun f ->
+                        f c payload)
+                  in
+                  let availability_actions =
+                    match event with
+                    | Discord_private.P_event.Guild_create when unavailable -> (
+                        match guild_id with
+                        | Some guild_id ->
+                            if mark_unavailable c guild_id then
+                              unavailable_actions guild_id
+                            else []
+                        | None -> [])
+                    | Discord_private.P_event.Guild_create -> (
+                        match guild_id with
+                        | Some guild_id ->
+                            if mark_available c guild_id then
+                              match guild c guild_id with
+                              | Some g ->
+                                  handler_actions c.guild_available_handlers
+                                    (fun f -> f c g)
+                              | None -> []
+                            else []
+                        | None -> [])
+                    | Discord_private.P_event.Guild_delete -> (
+                        match guild_id with
+                        | Some guild_id ->
+                            if unavailable then
+                              if mark_unavailable c guild_id then
+                                unavailable_actions guild_id
+                              else []
+                            else begin
+                              ignore (mark_available c guild_id);
+                              []
+                            end
+                        | None -> [])
+                    | _ -> []
+                  in
+                  let diff_actions =
+                    match event with
+                    | Discord_private.P_event.Guild_emojis_update -> (
+                        match json |> member "guild_id" |> to_string_option with
+                        | Some _ -> (
+                            match
+                              decode_list_opt c "GUILD_EMOJIS_UPDATE"
+                                Emoji.of_yojson json "emojis"
+                            with
+                            | Some current ->
+                                emoji_diff_actions c ~old:snap.emojis ~current
+                            | None -> [])
+                        | None -> [])
+                    | Discord_private.P_event.Guild_stickers_update -> (
+                        match json |> member "guild_id" |> to_string_option with
+                        | Some _ -> (
+                            match
+                              decode_list_opt c "GUILD_STICKERS_UPDATE"
+                                Sticker.of_yojson json "stickers"
+                            with
+                            | Some current ->
+                                sticker_diff_actions c ~old:snap.stickers
+                                  ~current
+                            | None -> [])
+                        | None -> [])
+                    | _ -> []
+                  in
+                  let generic_actions =
+                    match event with
+                    | Discord_private.P_event.Guild_create when unavailable ->
+                        []
+                    | _ ->
+                        let handlers =
+                          match
+                            Hashtbl.find_opt (Atomic.get c.handlers) event
+                          with
+                          | Some l -> l
+                          | None -> []
+                        in
+                        actions_of_handlers handlers (fun f -> f c snap json)
+                  in
+                  fork_event_worker ~sw
+                    ~event:(Discord_private.P_event.to_string event)
+                    (availability_actions @ diff_actions @ generic_actions)
             in
-            fork_event_worker ~sw
-              ~event:(Discord_private.P_event.to_string event)
-              (availability_actions @ diff_actions @ generic_actions)
-      in
-      let rec spawn i =
-        if i < info.shards then begin
-          if i >= info.sessions_remaining && not !session_limit_waited then begin
-            session_limit_waited := true;
-            prerr_endline
-              (Printf.sprintf
-                 "discordml: gateway session start limit: %d session(s) \
-                  remaining for %d shard(s); starting the allowed shards and \
-                  waiting %.0fs before the rest"
-                 info.sessions_remaining info.shards info.sessions_reset_after);
-            Eio.Time.sleep clock info.sessions_reset_after
-          end;
-          let shard =
-            Discord_private.P_shard.connect ~url:info.url ~id:i
-              ~num_shards:info.shards ~token ~intents:c.intents
-          in
-          Eio.Mutex.use_rw ~protect:true c.shards_mutex (fun () ->
-              Hashtbl.replace c.shards i shard);
-          Eio.Fiber.fork ~sw (fun () ->
-              Fun.protect
-                ~finally:(fun () ->
-                  Eio.Mutex.use_rw ~protect:true c.shards_mutex (fun () ->
-                      Hashtbl.remove c.shards i))
-                (fun () ->
-                  Discord_private.P_shard.run ~net ~dispatch clock shard));
-          if (i + 1) mod info.max_concurrency = 0 && i + 1 < info.shards then
-            Eio.Time.sleep clock 5.;
-          spawn (i + 1)
-        end
-      in
-      spawn 0
+            let rec spawn i =
+              if i < info.shards then begin
+                if i >= info.sessions_remaining && not !session_limit_waited
+                then begin
+                  session_limit_waited := true;
+                  let message =
+                    Printf.sprintf
+                      "discordml: gateway session start limit: %d session(s) \
+                       remaining for %d shard(s); starting the allowed shards \
+                       and waiting %.0fs before the rest"
+                      info.sessions_remaining info.shards
+                      info.sessions_reset_after
+                  in
+                  prerr_endline message;
+                  emit_log c.warn_handlers c Event_payload.Log.Client message;
+                  Eio.Time.sleep clock info.sessions_reset_after
+                end;
+                let shard =
+                  Discord_private.P_shard.connect ~url:info.url ~id:i
+                    ~num_shards:info.shards ~token ~intents:c.intents
+                in
+                Eio.Mutex.use_rw ~protect:true c.shards_mutex (fun () ->
+                    Hashtbl.replace c.shards i shard);
+                Eio.Fiber.fork ~sw (fun () ->
+                    Fun.protect
+                      ~finally:(fun () ->
+                        Eio.Mutex.use_rw ~protect:true c.shards_mutex (fun () ->
+                            Hashtbl.remove c.shards i))
+                      (fun () ->
+                        Discord_private.P_shard.run
+                          ~on_event:(fun shard event ->
+                            dispatch_shard_event ~sw c shard event)
+                          ~net ~dispatch clock shard));
+                if (i + 1) mod info.max_concurrency = 0 && i + 1 < info.shards
+                then Eio.Time.sleep clock 5.;
+                spawn (i + 1)
+              end
+            in
+            spawn 0
+          with Destroyed -> ())
   end :
     Client)

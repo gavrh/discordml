@@ -172,10 +172,84 @@ let test_client_empty_cache () =
   check_list "empty client members" (Client.members client ~guild_id:"g") [];
   check_list "empty client messages" (Client.messages client ~channel_id:"c") []
 
+let test_client_lifecycle () =
+  let client = Client.create Intent.all in
+  check_bool "client not ready" (Client.is_ready client) false;
+  check_none "client ready_at" (Client.ready_at client);
+  check_none "client ready_timestamp" (Client.ready_timestamp client);
+  check_none "client uptime" (Client.uptime client);
+  check_none "client ping" (Client.ping client);
+  check_int "client shard count" (Client.shard_count client) 0;
+  check_list "client shards" (Client.shards client) [];
+  Client.on_debug client (fun _ _ -> ());
+  Client.on_warn client (fun _ _ -> ());
+  Client.on_error client (fun _ _ -> ());
+  Client.on_invalidated client (fun _ _ -> ());
+  Client.on_shard_ready client (fun _ _ -> ());
+  Client.on_shard_resume client (fun _ _ -> ());
+  Client.on_shard_disconnect client (fun _ _ -> ());
+  Client.on_shard_error client (fun _ _ -> ());
+  Client.on_shard_reconnecting client (fun _ _ -> ());
+  Client.destroy client;
+  check_bool "destroyed client not ready" (Client.is_ready client) false;
+  check_none "destroyed client ready_at" (Client.ready_at client)
+
+let test_shard_event_payloads () =
+  let ready = { Event_payload.Shard_ready.shard_id = 3 } in
+  check_int "shard ready id" (Event_payload.Shard_ready.shard_id ready) 3;
+  let resume =
+    { Event_payload.Shard_resume.shard_id = 3; replayed_events = Some 12 }
+  in
+  check_int "shard resume id" (Event_payload.Shard_resume.shard_id resume) 3;
+  check_int_opt "shard resume replayed"
+    (Event_payload.Shard_resume.replayed_events resume)
+    (Some 12);
+  let disconnect =
+    {
+      Event_payload.Shard_disconnect.shard_id = 3;
+      code = 4009;
+      reason = "Session timed out";
+    }
+  in
+  check_int "shard disconnect code"
+    (Event_payload.Shard_disconnect.code disconnect)
+    4009;
+  check_string "shard disconnect reason"
+    (Event_payload.Shard_disconnect.reason disconnect)
+    "Session timed out";
+  let error = { Event_payload.Shard_error.shard_id = 3; message = "boom" } in
+  check_string "shard error message"
+    (Event_payload.Shard_error.message error)
+    "boom";
+  let reconnecting =
+    { Event_payload.Shard_reconnecting.shard_id = 3; delay = 2.5 }
+  in
+  check_bool "shard reconnecting delay"
+    (Event_payload.Shard_reconnecting.delay reconnecting = 2.5)
+    true;
+  let invalidated = { Event_payload.Invalidated.reason = "session invalid" } in
+  check_string "invalidated reason"
+    (Event_payload.Invalidated.reason invalidated)
+    "session invalid";
+  let log =
+    {
+      Event_payload.Log.source = Event_payload.Log.Shard 3;
+      message = "connected";
+    }
+  in
+  check_string "log message" (Event_payload.Log.message log) "connected";
+  check_bool "log shard source"
+    (match Event_payload.Log.source log with
+    | Event_payload.Log.Shard 3 -> true
+    | _ -> false)
+    true
+
 let () =
   test_voice_state ();
   test_typing ();
   test_event_payload_records ();
   test_reaction_event_payload ();
   test_client_empty_cache ();
+  test_client_lifecycle ();
+  test_shard_event_payloads ();
   finish ()
