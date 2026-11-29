@@ -470,7 +470,34 @@ include (
         (t -> Event_payload.Guild_unavailable.t -> unit) list Atomic.t;
           [@opaque]
       collectors : collector list Atomic.t; [@opaque]
-      collector_handler_installed : bool Atomic.t; [@opaque]
+      interaction_handlers : (t -> Interaction.t -> unit) list Atomic.t;
+          [@opaque]
+      command_handlers :
+        ( string,
+          (t -> Interaction.t -> Interaction.Command_data.t -> unit) list )
+        Hashtbl.t
+        Atomic.t;
+          [@opaque]
+      autocomplete_handlers :
+        ( string,
+          (t -> Interaction.t -> Interaction.Autocomplete_data.t -> unit) list
+        )
+        Hashtbl.t
+        Atomic.t;
+          [@opaque]
+      component_handlers :
+        ( string,
+          (t -> Interaction.t -> Interaction.Component_data.t -> unit) list )
+        Hashtbl.t
+        Atomic.t;
+          [@opaque]
+      modal_handlers :
+        ( string,
+          (t -> Interaction.t -> Interaction.Modal_data.t -> unit) list )
+        Hashtbl.t
+        Atomic.t;
+          [@opaque]
+      interaction_dispatch_installed : bool Atomic.t; [@opaque]
       mutable user : User.t option;
           [@printer
             fun fmt u ->
@@ -1414,46 +1441,10 @@ include (
               | None -> ());
               put_user c (Presence.user p)
           | Error msg -> log_decode_error c name msg)
-      | Discord_private.P_event.Message_update -> (
-          match Message_update.of_yojson json with
-          | Error msg -> log_decode_error c name msg
-          | Ok update -> (
-              match
-                message c
-                  ~channel_id:(Message_update.channel_id update)
-                  ~message_id:(Message_update.id update)
-              with
-              | Some cached -> (
-                  let merged = P_message_update.apply cached update in
-                  cache_message c merged;
-                  match Message_update.reactions update with
-                  | None -> ()
-                  | Some _ -> refresh_message_reactions c merged)
-              | None -> ()))
-      | Discord_private.P_event.Message_delete -> (
-          match
-            ( json |> member "channel_id" |> to_string_option,
-              json |> member "id" |> to_string_option )
-          with
-          | Some channel_id, Some message_id ->
-              remove_message c channel_id message_id;
-              drop_reactions c [ message_id ]
-          | _ -> ())
-      | Discord_private.P_event.Message_delete_bulk -> (
-          match json |> member "channel_id" |> to_string_option with
-          | Some channel_id -> (
-              match json |> member "ids" with
-              | `List ids ->
-                  let message_ids =
-                    List.filter_map
-                      (function
-                        | `String message_id -> Some message_id | _ -> None)
-                      ids
-                  in
-                  List.iter (remove_message c channel_id) message_ids;
-                  drop_reactions c message_ids
-              | _ -> ())
-          | None -> ())
+      | Discord_private.P_event.Message_update
+      | Discord_private.P_event.Message_delete
+      | Discord_private.P_event.Message_delete_bulk ->
+          ()
       | Discord_private.P_event.Guild_role_create
       | Discord_private.P_event.Guild_role_update -> (
           match
@@ -1784,6 +1775,30 @@ include (
           | None -> ())
       | _ -> ()
 
+    let cache_message_update (c : t) (update : Message_update.t) : unit =
+      match
+        message c
+          ~channel_id:(Message_update.channel_id update)
+          ~message_id:(Message_update.id update)
+      with
+      | Some cached -> (
+          let merged = P_message_update.apply cached update in
+          cache_message c merged;
+          match Message_update.reactions update with
+          | None -> ()
+          | Some _ -> refresh_message_reactions c merged)
+      | None -> ()
+
+    let cache_message_delete (c : t) ~(channel_id : string)
+        ~(message_id : string) : unit =
+      remove_message c channel_id message_id;
+      drop_reactions c [ message_id ]
+
+    let cache_message_delete_bulk (c : t) ~(channel_id : string)
+        ~(ids : string list) : unit =
+      List.iter (remove_message c channel_id) ids;
+      drop_reactions c ids
+
     let snapshot_event (c : t) (event : Discord_private.P_event.t)
         (json : Yojson.Safe.t) : snapshot =
       let find_member = member in
@@ -2071,11 +2086,32 @@ include (
     let log_handler_error (event : string) (exn : exn) : unit =
       prerr_endline ("handler error (" ^ event ^ "): " ^ Printexc.to_string exn)
 
+    let run_handler (event : string) (f : unit -> unit) : unit =
+      try f () with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn -> log_handler_error event exn
+
     let fork_handler ~sw (event : string) (f : unit -> unit) : unit =
-      Eio.Fiber.fork ~sw (fun () ->
-          try f () with
-          | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn -> log_handler_error event exn)
+      Eio.Fiber.fork ~sw (fun () -> run_handler event f)
+
+    let run_handler_actions ~(event : string) (actions : (unit -> unit) list) :
+        unit =
+      List.iter (run_handler event) actions
+
+    let fork_event_worker ~sw ~(event : string) (actions : (unit -> unit) list)
+        : unit =
+      match actions with
+      | [] -> ()
+      | _ ->
+          fork_handler ~sw event (fun () -> run_handler_actions ~event actions)
+
+    let actions_of_handlers (handlers : 'a list) (f : 'a -> unit) :
+        (unit -> unit) list =
+      List.rev_map (fun handler () -> f handler) handlers
+
+    let handler_actions (handlers : 'a list Atomic.t) (f : 'a -> unit) :
+        (unit -> unit) list =
+      actions_of_handlers (Atomic.get handlers) f
 
     let dispatch_message_update ~sw (c : t) (json : Yojson.Safe.t) : unit =
       match Message_update.of_yojson json with
@@ -2086,14 +2122,12 @@ include (
               ~channel_id:(Message_update.channel_id update)
               ~message_id:(Message_update.id update)
           in
-          cache_event c Discord_private.P_event.Message_update json;
+          cache_message_update c update;
           (match Message_update.author update with
           | Some author -> put_user c author
           | None -> ());
-          List.iter
-            (fun f ->
-              fork_handler ~sw "MESSAGE_UPDATE" (fun () -> f c old update))
-            (Atomic.get c.message_update_handlers)
+          fork_event_worker ~sw ~event:"MESSAGE_UPDATE"
+            (handler_actions c.message_update_handlers (fun f -> f c old update))
 
     let dispatch_message_delete ~sw (c : t) (json : Yojson.Safe.t) : unit =
       let open Yojson.Safe.Util in
@@ -2104,13 +2138,12 @@ include (
       | Some channel_id, Some id ->
           let guild_id = json |> member "guild_id" |> to_string_option in
           let cached_message = message c ~channel_id ~message_id:id in
-          cache_event c Discord_private.P_event.Message_delete json;
+          cache_message_delete c ~channel_id ~message_id:id;
           let payload : Event_payload.Message_delete.t =
             { id; channel_id; guild_id; message = cached_message }
           in
-          List.iter
-            (fun f -> fork_handler ~sw "MESSAGE_DELETE" (fun () -> f c payload))
-            (Atomic.get c.message_delete_handlers)
+          fork_event_worker ~sw ~event:"MESSAGE_DELETE"
+            (handler_actions c.message_delete_handlers (fun f -> f c payload))
       | _ -> ()
 
     let dispatch_message_delete_bulk ~sw (c : t) (json : Yojson.Safe.t) : unit =
@@ -2123,14 +2156,13 @@ include (
             List.filter_map (fun id -> message c ~channel_id ~message_id:id) ids
           in
           let channel = channel c channel_id in
-          cache_event c Discord_private.P_event.Message_delete_bulk json;
+          cache_message_delete_bulk c ~channel_id ~ids;
           let payload : Event_payload.Message_delete_bulk.t =
             { ids; channel_id; guild_id; messages; channel }
           in
-          List.iter
-            (fun f ->
-              fork_handler ~sw "MESSAGE_DELETE_BULK" (fun () -> f c payload))
-            (Atomic.get c.message_delete_bulk_handlers)
+          fork_event_worker ~sw ~event:"MESSAGE_DELETE_BULK"
+            (handler_actions c.message_delete_bulk_handlers (fun f ->
+                 f c payload))
       | None -> ()
 
     let added_reaction (update : reaction_event) (previous : Reaction.t option)
@@ -2246,12 +2278,11 @@ include (
           let handlers =
             match event with
             | Discord_private.P_event.Message_reaction_add ->
-                Atomic.get c.message_reaction_add_handlers
-            | _ -> Atomic.get c.message_reaction_remove_handlers
+                c.message_reaction_add_handlers
+            | _ -> c.message_reaction_remove_handlers
           in
-          List.iter
-            (fun f -> fork_handler ~sw name (fun () -> f c payload))
-            handlers
+          fork_event_worker ~sw ~event:name
+            (handler_actions handlers (fun f -> f c payload))
 
     let dispatch_reaction_remove_all ~sw (c : t) (json : Yojson.Safe.t) : unit =
       let open Yojson.Safe.Util in
@@ -2273,11 +2304,9 @@ include (
               reactions;
             }
           in
-          List.iter
-            (fun f ->
-              fork_handler ~sw "MESSAGE_REACTION_REMOVE_ALL" (fun () ->
-                  f c payload))
-            (Atomic.get c.message_reaction_remove_all_handlers)
+          fork_event_worker ~sw ~event:"MESSAGE_REACTION_REMOVE_ALL"
+            (handler_actions c.message_reaction_remove_all_handlers (fun f ->
+                 f c payload))
       | _ -> ()
 
     let dispatch_reaction_remove_emoji ~sw (c : t) (json : Yojson.Safe.t) : unit
@@ -2301,9 +2330,9 @@ include (
               let payload : Event_payload.Message_reaction_remove_emoji.t =
                 { message_id; channel_id; guild_id; emoji; reaction = removed }
               in
-              List.iter
-                (fun f -> fork_handler ~sw name (fun () -> f c payload))
-                (Atomic.get c.message_reaction_remove_emoji_handlers)
+              fork_event_worker ~sw ~event:name
+                (handler_actions c.message_reaction_remove_emoji_handlers
+                   (fun f -> f c payload))
           | _ -> ())
 
     let add_handler (c : t) (event : Discord_private.P_event.t)
@@ -2346,12 +2375,6 @@ include (
         if not (Atomic.compare_and_set r old (f :: old)) then add ()
       in
       add ()
-
-    let run_handlers ~sw ~(event : string) (handlers : 'a list Atomic.t)
-        (f : 'a -> unit) : unit =
-      List.iter
-        (fun handler -> fork_handler ~sw event (fun () -> f handler))
-        (Atomic.get handlers)
 
     let mark_unavailable (c : t) (guild_id : string) : bool =
       Eio.Mutex.use_rw ~protect:true c.unavailable_guilds_mutex (fun () ->
@@ -2397,47 +2420,35 @@ include (
       in
       (added, updated, removed)
 
-    let dispatch_emoji_diff ~sw (c : t) ~(old : Emoji.t list)
-        ~(current : Emoji.t list) : unit =
+    let diff_actions (handlers : 'a list Atomic.t) (items : 'b list)
+        (f : 'a -> 'b -> unit) : (unit -> unit) list =
+      List.concat
+        (List.map
+           (fun item ->
+             handler_actions handlers (fun handler -> f handler item))
+           items)
+
+    let emoji_diff_actions (c : t) ~(old : Emoji.t list)
+        ~(current : Emoji.t list) : (unit -> unit) list =
       let added, updated, removed =
         diff ~key:Emoji.identifier ~equal:Emoji.equal old current
       in
-      List.iter
-        (fun emoji ->
-          run_handlers ~sw ~event:"GUILD_EMOJIS_UPDATE" c.emoji_create_handlers
-            (fun f -> f c emoji))
-        added;
-      List.iter
-        (fun (previous, emoji) ->
-          run_handlers ~sw ~event:"GUILD_EMOJIS_UPDATE" c.emoji_update_handlers
-            (fun f -> f c previous emoji))
-        updated;
-      List.iter
-        (fun emoji ->
-          run_handlers ~sw ~event:"GUILD_EMOJIS_UPDATE" c.emoji_delete_handlers
-            (fun f -> f c emoji))
-        removed
+      diff_actions c.emoji_create_handlers added (fun f emoji -> f c emoji)
+      @ diff_actions c.emoji_update_handlers updated (fun f (previous, emoji) ->
+          f c previous emoji)
+      @ diff_actions c.emoji_delete_handlers removed (fun f emoji -> f c emoji)
 
-    let dispatch_sticker_diff ~sw (c : t) ~(old : Sticker.t list)
-        ~(current : Sticker.t list) : unit =
+    let sticker_diff_actions (c : t) ~(old : Sticker.t list)
+        ~(current : Sticker.t list) : (unit -> unit) list =
       let added, updated, removed =
         diff ~key:Sticker.id ~equal:Sticker.equal old current
       in
-      List.iter
-        (fun sticker ->
-          run_handlers ~sw ~event:"GUILD_STICKERS_UPDATE"
-            c.sticker_create_handlers (fun f -> f c sticker))
-        added;
-      List.iter
-        (fun (previous, sticker) ->
-          run_handlers ~sw ~event:"GUILD_STICKERS_UPDATE"
-            c.sticker_update_handlers (fun f -> f c previous sticker))
-        updated;
-      List.iter
-        (fun sticker ->
-          run_handlers ~sw ~event:"GUILD_STICKERS_UPDATE"
-            c.sticker_delete_handlers (fun f -> f c sticker))
-        removed
+      diff_actions c.sticker_create_handlers added (fun f sticker ->
+          f c sticker)
+      @ diff_actions c.sticker_update_handlers updated
+          (fun f (previous, sticker) -> f c previous sticker)
+      @ diff_actions c.sticker_delete_handlers removed (fun f sticker ->
+          f c sticker)
 
     let on_ready (c : t) (f : t -> unit) : unit =
       add_untyped_handler c Discord_private.P_event.Ready f
@@ -3135,52 +3146,6 @@ include (
                 { id; guild_id; application_id; integration = snap.integration }
           | _ -> log_decode_error c "INTEGRATION_DELETE" "missing ids")
 
-    let on_interaction_create (c : t) (f : t -> Interaction.t -> unit) : unit =
-      add_decoded_handler c Discord_private.P_event.Interaction_create
-        Interaction.of_yojson f
-
-    let on_command (c : t) (name : string)
-        (f : t -> Interaction.t -> Interaction.Command_data.t -> unit) : unit =
-      add_decoded_handler c Discord_private.P_event.Interaction_create
-        Interaction.of_yojson (fun t interaction ->
-          match Interaction.data interaction with
-          | Some (Interaction.Command_data data)
-            when Interaction.Command_data.name data = name ->
-              f t interaction data
-          | _ -> ())
-
-    let on_autocomplete (c : t) (name : string)
-        (f : t -> Interaction.t -> Interaction.Autocomplete_data.t -> unit) :
-        unit =
-      add_decoded_handler c Discord_private.P_event.Interaction_create
-        Interaction.of_yojson (fun t interaction ->
-          match Interaction.data interaction with
-          | Some (Interaction.Autocomplete_data data)
-            when Interaction.Autocomplete_data.name data = name ->
-              f t interaction data
-          | _ -> ())
-
-    let on_component (c : t) (custom_id : string)
-        (f : t -> Interaction.t -> Interaction.Component_data.t -> unit) : unit
-        =
-      add_decoded_handler c Discord_private.P_event.Interaction_create
-        Interaction.of_yojson (fun t interaction ->
-          match Interaction.data interaction with
-          | Some (Interaction.Component_data data)
-            when Interaction.Component_data.custom_id data = custom_id ->
-              f t interaction data
-          | _ -> ())
-
-    let on_modal (c : t) (custom_id : string)
-        (f : t -> Interaction.t -> Interaction.Modal_data.t -> unit) : unit =
-      add_decoded_handler c Discord_private.P_event.Interaction_create
-        Interaction.of_yojson (fun t interaction ->
-          match Interaction.data interaction with
-          | Some (Interaction.Modal_data data)
-            when Interaction.Modal_data.custom_id data = custom_id ->
-              f t interaction data
-          | _ -> ())
-
     let add_collector (c : t) (collector : collector) : unit =
       let rec add () =
         let old = Atomic.get c.collectors in
@@ -3218,21 +3183,98 @@ include (
           Eio.Promise.resolve collector.resolver (Some interaction))
         (take ())
 
-    let ensure_collector_handler (c : t) : unit =
+    let add_routed_handler (table : ('key, 'handler list) Hashtbl.t Atomic.t)
+        (key : 'key) (handler : 'handler) : unit =
+      let rec add () =
+        let old = Atomic.get table in
+        let tbl = Hashtbl.copy old in
+        let existing =
+          match Hashtbl.find_opt tbl key with
+          | Some handlers -> handlers
+          | None -> []
+        in
+        Hashtbl.replace tbl key (handler :: existing);
+        if not (Atomic.compare_and_set table old tbl) then add ()
+      in
+      add ()
+
+    let routed_handler_actions
+        (table : ('key, 'handler list) Hashtbl.t Atomic.t) (key : 'key)
+        (f : 'handler -> unit) : (unit -> unit) list =
+      match Hashtbl.find_opt (Atomic.get table) key with
+      | Some handlers -> actions_of_handlers handlers f
+      | None -> []
+
+    let dispatch_interaction (c : t) (interaction : Interaction.t) : unit =
+      let actions =
+        handler_actions c.interaction_handlers (fun f -> f c interaction)
+      in
+      let routed_actions =
+        match Interaction.data interaction with
+        | Some (Interaction.Command_data data) ->
+            routed_handler_actions c.command_handlers
+              (Interaction.Command_data.name data) (fun f ->
+                f c interaction data)
+        | Some (Interaction.Autocomplete_data data) ->
+            routed_handler_actions c.autocomplete_handlers
+              (Interaction.Autocomplete_data.name data) (fun f ->
+                f c interaction data)
+        | Some (Interaction.Component_data data) ->
+            routed_handler_actions c.component_handlers
+              (Interaction.Component_data.custom_id data) (fun f ->
+                f c interaction data)
+        | Some (Interaction.Modal_data data) ->
+            routed_handler_actions c.modal_handlers
+              (Interaction.Modal_data.custom_id data) (fun f ->
+                f c interaction data)
+        | None -> []
+      in
+      run_handler "INTERACTION_CREATE" (fun () ->
+          resolve_collectors c interaction);
+      run_handler_actions ~event:"INTERACTION_CREATE" (actions @ routed_actions)
+
+    let ensure_interaction_dispatch (c : t) : unit =
       let rec ensure () =
-        if Atomic.get c.collector_handler_installed then ()
-        else if Atomic.compare_and_set c.collector_handler_installed false true
+        if Atomic.get c.interaction_dispatch_installed then ()
+        else if
+          Atomic.compare_and_set c.interaction_dispatch_installed false true
         then
           add_decoded_handler c Discord_private.P_event.Interaction_create
-            Interaction.of_yojson (fun _ interaction ->
-              resolve_collectors c interaction)
+            Interaction.of_yojson (fun t interaction ->
+              dispatch_interaction t interaction)
         else ensure ()
       in
       ensure ()
 
+    let on_interaction_create (c : t) (f : t -> Interaction.t -> unit) : unit =
+      ensure_interaction_dispatch c;
+      add_typed c.interaction_handlers f
+
+    let on_command (c : t) (name : string)
+        (f : t -> Interaction.t -> Interaction.Command_data.t -> unit) : unit =
+      ensure_interaction_dispatch c;
+      add_routed_handler c.command_handlers name f
+
+    let on_autocomplete (c : t) (name : string)
+        (f : t -> Interaction.t -> Interaction.Autocomplete_data.t -> unit) :
+        unit =
+      ensure_interaction_dispatch c;
+      add_routed_handler c.autocomplete_handlers name f
+
+    let on_component (c : t) (custom_id : string)
+        (f : t -> Interaction.t -> Interaction.Component_data.t -> unit) : unit
+        =
+      ensure_interaction_dispatch c;
+      add_routed_handler c.component_handlers custom_id f
+
+    let on_modal (c : t) (custom_id : string)
+        (f : t -> Interaction.t -> Interaction.Modal_data.t -> unit) : unit =
+      ensure_interaction_dispatch c;
+      add_routed_handler c.modal_handlers custom_id f
+
     let collect (c : t) ~(clock : 'a Eio.Time.clock) ?timeout
         ~(matches : Interaction.t -> bool) () : Interaction.t option =
-      ensure_collector_handler c;
+      ensure_interaction_dispatch c;
       let promise, resolver = Eio.Promise.create () in
       let collector = { matches; promise; resolver } in
       add_collector c collector;
@@ -3547,7 +3589,12 @@ include (
         guild_available_handlers = Atomic.make [];
         guild_unavailable_handlers = Atomic.make [];
         collectors = Atomic.make [];
-        collector_handler_installed = Atomic.make false;
+        interaction_handlers = Atomic.make [];
+        command_handlers = Atomic.make (Hashtbl.create 0);
+        autocomplete_handlers = Atomic.make (Hashtbl.create 0);
+        component_handlers = Atomic.make (Hashtbl.create 0);
+        modal_handlers = Atomic.make (Hashtbl.create 0);
+        interaction_dispatch_installed = Atomic.make false;
         user = None;
         rest = None;
       }
@@ -3583,10 +3630,8 @@ include (
                   (Message.channel_id message)
                   (Message.id message);
                 refresh_message_reactions c message;
-                List.iter
-                  (fun f ->
-                    fork_handler ~sw "MESSAGE_CREATE" (fun () -> f c message))
-                  (Atomic.get c.message_handlers)
+                fork_event_worker ~sw ~event:"MESSAGE_CREATE"
+                  (handler_actions c.message_handlers (fun f -> f c message))
             | Error msg -> log_decode_error c "MESSAGE_CREATE" msg)
         | Some Discord_private.P_event.Message_update ->
             dispatch_message_update ~sw c json
@@ -3602,7 +3647,7 @@ include (
             dispatch_reaction_remove_all ~sw c json
         | Some Discord_private.P_event.Message_reaction_remove_emoji ->
             dispatch_reaction_remove_emoji ~sw c json
-        | Some event -> (
+        | Some event ->
             let snap = snapshot_event c event json in
             cache_event c event json;
             route_voice_event c event json;
@@ -3617,80 +3662,87 @@ include (
               |> Option.value ~default:false
             in
             let guild_id = json |> member "id" |> to_string_option in
-            let emit_unavailable guild_id =
+            let unavailable_actions guild_id =
               let payload : Event_payload.Guild_unavailable.t =
                 { id = guild_id; guild = snap.guild }
               in
-              run_handlers ~sw ~event:(Discord_private.P_event.to_string event)
-                c.guild_unavailable_handlers (fun f -> f c payload)
+              handler_actions c.guild_unavailable_handlers (fun f ->
+                  f c payload)
             in
-            (match event with
-            | Discord_private.P_event.Guild_create when unavailable ->
-                Option.iter
-                  (fun guild_id ->
-                    if mark_unavailable c guild_id then
-                      emit_unavailable guild_id)
-                  guild_id
-            | Discord_private.P_event.Guild_create -> (
-                match guild_id with
-                | Some guild_id -> (
-                    if mark_available c guild_id then
-                      match guild c guild_id with
-                      | Some g ->
-                          run_handlers ~sw
-                            ~event:
-                              (Discord_private.P_event.to_string
-                                 Discord_private.P_event.Guild_create)
-                            c.guild_available_handlers (fun f -> f c g)
-                      | None -> ())
-                | None -> ())
-            | Discord_private.P_event.Guild_delete ->
-                if unavailable then
-                  Option.iter
-                    (fun guild_id ->
+            let availability_actions =
+              match event with
+              | Discord_private.P_event.Guild_create when unavailable -> (
+                  match guild_id with
+                  | Some guild_id ->
                       if mark_unavailable c guild_id then
-                        emit_unavailable guild_id)
-                    guild_id
-                else
-                  Option.iter
-                    (fun guild_id -> ignore (mark_available c guild_id))
-                    guild_id
-            | Discord_private.P_event.Guild_emojis_update -> (
-                match json |> member "guild_id" |> to_string_option with
-                | Some _ -> (
-                    match
-                      decode_list_opt c "GUILD_EMOJIS_UPDATE" Emoji.of_yojson
-                        json "emojis"
-                    with
-                    | Some current ->
-                        dispatch_emoji_diff ~sw c ~old:snap.emojis ~current
-                    | None -> ())
-                | None -> ())
-            | Discord_private.P_event.Guild_stickers_update -> (
-                match json |> member "guild_id" |> to_string_option with
-                | Some _ -> (
-                    match
-                      decode_list_opt c "GUILD_STICKERS_UPDATE"
-                        Sticker.of_yojson json "stickers"
-                    with
-                    | Some current ->
-                        dispatch_sticker_diff ~sw c ~old:snap.stickers ~current
-                    | None -> ())
-                | None -> ())
-            | _ -> ());
-            match event with
-            | Discord_private.P_event.Guild_create when unavailable -> ()
-            | _ ->
-                let handlers =
-                  match Hashtbl.find_opt (Atomic.get c.handlers) event with
-                  | Some l -> l
-                  | None -> []
-                in
-                List.iter
-                  (fun f ->
-                    fork_handler ~sw (Discord_private.P_event.to_string event)
-                      (fun () -> f c snap json))
-                  handlers)
+                        unavailable_actions guild_id
+                      else []
+                  | None -> [])
+              | Discord_private.P_event.Guild_create -> (
+                  match guild_id with
+                  | Some guild_id ->
+                      if mark_available c guild_id then
+                        match guild c guild_id with
+                        | Some g ->
+                            handler_actions c.guild_available_handlers (fun f ->
+                                f c g)
+                        | None -> []
+                      else []
+                  | None -> [])
+              | Discord_private.P_event.Guild_delete -> (
+                  match guild_id with
+                  | Some guild_id ->
+                      if unavailable then
+                        if mark_unavailable c guild_id then
+                          unavailable_actions guild_id
+                        else []
+                      else begin
+                        ignore (mark_available c guild_id);
+                        []
+                      end
+                  | None -> [])
+              | _ -> []
+            in
+            let diff_actions =
+              match event with
+              | Discord_private.P_event.Guild_emojis_update -> (
+                  match json |> member "guild_id" |> to_string_option with
+                  | Some _ -> (
+                      match
+                        decode_list_opt c "GUILD_EMOJIS_UPDATE" Emoji.of_yojson
+                          json "emojis"
+                      with
+                      | Some current ->
+                          emoji_diff_actions c ~old:snap.emojis ~current
+                      | None -> [])
+                  | None -> [])
+              | Discord_private.P_event.Guild_stickers_update -> (
+                  match json |> member "guild_id" |> to_string_option with
+                  | Some _ -> (
+                      match
+                        decode_list_opt c "GUILD_STICKERS_UPDATE"
+                          Sticker.of_yojson json "stickers"
+                      with
+                      | Some current ->
+                          sticker_diff_actions c ~old:snap.stickers ~current
+                      | None -> [])
+                  | None -> [])
+              | _ -> []
+            in
+            let generic_actions =
+              match event with
+              | Discord_private.P_event.Guild_create when unavailable -> []
+              | _ ->
+                  let handlers =
+                    match Hashtbl.find_opt (Atomic.get c.handlers) event with
+                    | Some l -> l
+                    | None -> []
+                  in
+                  actions_of_handlers handlers (fun f -> f c snap json)
+            in
+            fork_event_worker ~sw
+              ~event:(Discord_private.P_event.to_string event)
+              (availability_actions @ diff_actions @ generic_actions)
       in
       let rec spawn i =
         if i < info.shards then begin

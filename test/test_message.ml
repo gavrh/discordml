@@ -189,7 +189,11 @@ let test_message_update () =
   check_some "update snapshots" (Message_update.message_snapshots update);
   check_some "update role_subscription_data"
     (Message_update.role_subscription_data update);
-  check_some "update activity" (Message_update.activity update)
+  check_some "update activity" (Message_update.activity update);
+  check_some "update reactions" (Message_update.reactions update);
+  check_list "update reactions empty"
+    (Option.get (Message_update.reactions update))
+    []
 
 let test_empty_message_update () =
   let update =
@@ -202,6 +206,7 @@ let test_empty_message_update () =
   check_none "empty update mentions" (Message_update.mentions update);
   check_none "empty update components" (Message_update.components update);
   check_none "empty update poll" (Message_update.poll update);
+  check_none "empty update reactions" (Message_update.reactions update);
   is_error "update without channel_id"
     (Message_update.of_yojson (json {|{"id":"1"}|}))
   |> ignore
