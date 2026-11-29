@@ -1271,6 +1271,73 @@ let test_welcome_and_ban () =
   check_string "ban user" (User.id (Guild_ban.user ban)) "u";
   check_string_opt "ban reason" (Guild_ban.reason ban) (Some "why")
 
+let test_guild_admin_decoders () =
+  let channels =
+    json
+      {|[{"id":"c1","type":0,"guild_id":"g","name":"text","position":1,"permission_overwrites":[{"id":"o","type":0,"allow":"1024","deny":"0"}]},{"id":"c2","type":2,"guild_id":"g","name":"voice","bitrate":64000,"user_limit":5}]|}
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun item -> Channel.of_yojson item |> ok "channel list item")
+  in
+  check_int "channel list count" (List.length channels) 2;
+  let text = List.hd channels in
+  check_string "channel list text id" (Channel.id text) "c1";
+  check_int "channel list text type" (Channel.type_ text) 0;
+  check_int "channel list overwrite count"
+    (List.length (Channel.permission_overwrites text))
+    1;
+  let voice = List.nth channels 1 in
+  check_string "channel list voice id" (Channel.id voice) "c2";
+  check_int "channel list voice type" (Channel.type_ voice) 2;
+  let roles =
+    json
+      {|[{"id":"r1","name":"Admin","permissions":"8","color":0,"position":0},{"id":"r2","name":"Member","permissions":"1024","color":255,"position":1}]|}
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun item -> Role.of_yojson item |> ok "role list item")
+  in
+  check_int "role list count" (List.length roles) 2;
+  let admin = List.hd roles in
+  check_int64 "role list permissions" (Role.permissions admin) 8L;
+  let member_role = List.nth roles 1 in
+  check_int "role list color" (Role.color member_role) 255;
+  check_string "role list name" (Role.name member_role) "Member";
+  let members =
+    json
+      {|[{"user":{"id":"u1","username":"a"},"roles":["r1"],"joined_at":"2026-01-01","deaf":false,"mute":true},{"user":{"id":"u2","username":"b"},"roles":[],"joined_at":"2026-01-02"}]|}
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun item -> Member.of_yojson item |> ok "member list item")
+  in
+  check_int "member list count" (List.length members) 2;
+  let first_member = List.hd members in
+  check_string "member list user" (User.id (Member.user first_member)) "u1";
+  check_list "member list roles" (Member.roles first_member) [ "r1" ];
+  check_bool "member list mute" (Member.mute first_member) true;
+  check_list "member list empty roles" (Member.roles (List.nth members 1)) [];
+  let bans =
+    json
+      {|[{"user":{"id":"u1","username":"a"},"reason":"spam"},{"user":{"id":"u2","username":"b"}}]|}
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun item -> Guild_ban.of_yojson item |> ok "ban list item")
+  in
+  check_int "ban list count" (List.length bans) 2;
+  let first_ban = List.hd bans in
+  check_string "ban list user" (User.id (Guild_ban.user first_ban)) "u1";
+  check_string_opt "ban list reason" (Guild_ban.reason first_ban) (Some "spam");
+  check_none "ban list no reason" (Guild_ban.reason (List.nth bans 1));
+  let voice_state =
+    json
+      {|{"guild_id":"g","channel_id":"c","user_id":"u","session_id":"s","deaf":false,"mute":true,"self_stream":true,"suppress":false}|}
+    |> Voice_state.of_yojson |> ok "voice state"
+  in
+  check_string "voice state user" (Voice_state.user_id voice_state) "u";
+  check_string_opt "voice state channel"
+    (Voice_state.channel_id voice_state)
+    (Some "c");
+  check_string "voice state session" (Voice_state.session_id voice_state) "s";
+  check_bool_opt "voice state mute" (Voice_state.mute voice_state) (Some true);
+  check_bool_opt "voice state stream"
+    (Voice_state.self_stream voice_state)
+    (Some true)
+
 let test_thread_member () =
   let thread_member =
     json
@@ -1581,6 +1648,7 @@ let () =
   test_member_verification ();
   test_guild_vanity_and_regions ();
   test_welcome_and_ban ();
+  test_guild_admin_decoders ();
   test_thread_member ();
   test_small_models ();
   test_poll ();
