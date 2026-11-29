@@ -95,8 +95,55 @@ let test_token_decoding () =
     (Oauth2.of_yojson (json {|{"access_token":"a"}|}))
   |> ignore
 
+let test_upload_payload () =
+  let upload =
+    Attachment.Upload.create ~description:"desc" ~spoiler:true ~flags:4
+      ~content_type:"text/plain" ~name:"f.txt" "hello"
+  in
+  let encoded = Attachment.Upload.to_yojson ~id:"0" upload in
+  let open Yojson.Safe.Util in
+  check_string_opt "upload payload id"
+    (encoded |> member "id" |> to_string_option)
+    (Some "0");
+  check_string_opt "upload payload filename"
+    (encoded |> member "filename" |> to_string_option)
+    (Some "f.txt");
+  check_string_opt "upload payload description"
+    (encoded |> member "description" |> to_string_option)
+    (Some "desc");
+  check_int_opt "upload payload spoiler flags"
+    (encoded |> member "flags" |> to_int_option)
+    (Some 12)
+
+let test_component_payload () =
+  let message = load "message.json" |> Message.of_yojson |> ok "component" in
+  let component = List.hd (Message.components message) in
+  let encoded = Component.to_yojson component in
+  let open Yojson.Safe.Util in
+  check_int "component payload type" (encoded |> member "type" |> to_int) 1;
+  let children = encoded |> member "components" |> to_list in
+  check_int "component payload child count" (List.length children) 1;
+  let button = List.hd children in
+  check_int "component payload button type"
+    (button |> member "type" |> to_int)
+    2;
+  check_int "component payload button style"
+    (button |> member "style" |> to_int)
+    1;
+  check_string "component payload button label"
+    (button |> member "label" |> to_string)
+    "Click";
+  check_string "component payload button custom_id"
+    (button |> member "custom_id" |> to_string)
+    "btn";
+  check_bool "component payload button disabled"
+    (button |> member "disabled" |> to_bool)
+    false
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
   test_token_decoding ();
+  test_upload_payload ();
+  test_component_payload ();
   finish ()

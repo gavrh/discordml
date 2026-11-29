@@ -206,6 +206,42 @@ let test_empty_message_update () =
     (Message_update.of_yojson (json {|{"id":"1"}|}))
   |> ignore
 
+let test_attachment_expiry () =
+  let attachment url =
+    Attachment.of_yojson
+      (json (Printf.sprintf {|{"filename":"f.txt","url":"%s"}|} url))
+    |> ok "attachment"
+  in
+  let expected = Int64.to_float (Int64.of_string "0x675e7f4a") in
+  let signed =
+    attachment
+      "https://cdn.discordapp.com/attachments/1/2/f.txt?ex=675e7f4a&is=675f2dca&hm=abc"
+  in
+  check_that
+    (match Attachment.expires_at signed with
+    | Some value -> value = expected
+    | None -> false);
+  check_bool "attachment not expired before expiry"
+    (Attachment.is_expired ~now:(expected -. 1.) signed)
+    false;
+  check_bool "attachment expired after expiry"
+    (Attachment.is_expired ~now:(expected +. 1.) signed)
+    true;
+  let unsigned =
+    attachment "https://cdn.discordapp.com/attachments/1/2/f.txt"
+  in
+  check_none "attachment expires_at unsigned" (Attachment.expires_at unsigned);
+  check_bool "attachment unknown expiry is expired"
+    (Attachment.is_expired ~now:0. unsigned)
+    true;
+  check_none "attachment expires_at invalid"
+    (Attachment.expires_at (attachment "https://example.com/f.txt?ex=nope"));
+  check_bool "attachment without url is expired"
+    (Attachment.is_expired ~now:0.
+       (Attachment.of_yojson (json {|{"filename":"f.txt","url":null}|})
+       |> ok "attachment without url"))
+    true
+
 let () =
   test_full_message ();
   test_partial_message ();
@@ -214,4 +250,5 @@ let () =
   test_message_errors ();
   test_message_update ();
   test_empty_message_update ();
+  test_attachment_expiry ();
   finish ()
