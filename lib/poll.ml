@@ -59,6 +59,18 @@ module type Poll = sig
   val equal : t -> t -> bool
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
+
+  val voters :
+    Rest.t ->
+    channel_id:string ->
+    message_id:string ->
+    answer_id:int ->
+    ?after:string ->
+    ?limit:int ->
+    unit ->
+    User.t list
+
+  val expire : Rest.t -> channel_id:string -> message_id:string -> unit
 end
 
 include (
@@ -236,5 +248,39 @@ include (
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
+
+    let voters (rest : Rest.t) ~(channel_id : string) ~(message_id : string)
+        ~(answer_id : int) ?after ?limit () : User.t list =
+      let params =
+        (match after with Some v -> [ ("after", v) ] | None -> [])
+        @
+        match limit with
+        | Some v -> [ ("limit", string_of_int v) ]
+        | None -> []
+      in
+      let path =
+        P_query.path
+          ("/channels/" ^ channel_id ^ "/polls/" ^ message_id ^ "/answers/"
+         ^ string_of_int answer_id)
+          params
+      in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun user_json ->
+          match User.of_yojson user_json with
+          | Ok user -> user
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let expire (rest : Rest.t) ~(channel_id : string) ~(message_id : string) :
+        unit =
+      let path =
+        "/channels/" ^ channel_id ^ "/polls/" ^ message_id ^ "/expire"
+      in
+      let code, resp = Rest.request rest Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
   end :
     Poll)

@@ -4,10 +4,22 @@ module type Attachment = sig
   module Upload : sig
     type t
 
-    val create : ?content_type:string -> name:string -> string -> t
+    val create :
+      ?content_type:string ->
+      ?description:string ->
+      ?spoiler:bool ->
+      ?flags:int ->
+      name:string ->
+      string ->
+      t
+
     val name : t -> string
     val content : t -> string
     val content_type : t -> string option
+    val description : t -> string option
+    val spoiler : t -> bool
+    val flags : t -> int option
+    val to_yojson : ?id:string -> t -> Yojson.Safe.t
     val pp : Format.formatter -> t -> unit
     val show : t -> string
   end
@@ -27,6 +39,8 @@ module type Attachment = sig
   val duration : t -> int option
   val waveform : t -> string option
   val flags : t -> int option
+  val expires_at : t -> float option
+  val is_expired : now:float -> t -> bool
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val pp : Format.formatter -> t -> unit
   val show : t -> string
@@ -35,15 +49,44 @@ end
 include (
   struct
     module Upload = struct
-      type t = { name : string; content : string; content_type : string option }
+      type t = {
+        name : string;
+        content : string;
+        content_type : string option;
+        description : string option;
+        spoiler : bool;
+        flags : int option;
+      }
       [@@deriving show]
 
-      let create ?content_type ~name (content : string) : t =
-        { name; content; content_type }
+      let create ?content_type ?description ?(spoiler = false) ?flags ~name
+          (content : string) : t =
+        { name; content; content_type; description; spoiler; flags }
 
       let name (upload : t) : string = upload.name
       let content (upload : t) : string = upload.content
       let content_type (upload : t) : string option = upload.content_type
+      let description (upload : t) : string option = upload.description
+      let spoiler (upload : t) : bool = upload.spoiler
+      let flags (upload : t) : int option = upload.flags
+
+      let to_yojson ?id (upload : t) : Yojson.Safe.t =
+        let flags =
+          match (upload.spoiler, upload.flags) with
+          | false, None -> []
+          | true, None -> [ ("flags", `Int 8) ]
+          | false, Some flags -> [ ("flags", `Int flags) ]
+          | true, Some flags -> [ ("flags", `Int (Int.logor flags 8)) ]
+        in
+        let description =
+          match upload.description with
+          | Some description -> [ ("description", `String description) ]
+          | None -> []
+        in
+        `Assoc
+          ((match id with Some id -> [ ("id", `String id) ] | None -> [])
+          @ [ ("filename", `String upload.name) ]
+          @ description @ flags)
     end
 
     type t = {
@@ -96,6 +139,26 @@ include (
     let duration (a : t) : int option = a.duration
     let waveform (a : t) : string option = a.waveform
     let flags (a : t) : int option = a.flags
+
+    let expires_at (a : t) : float option =
+      let parse value =
+        match Int64.of_string_opt ("0x" ^ value) with
+        | Some timestamp -> Some (Int64.to_float timestamp)
+        | None -> None
+      in
+      match a.url with
+      | None -> None
+      | Some url -> (
+          match
+            Uri.of_string url |> fun uri -> Uri.get_query_param uri "ex"
+          with
+          | None -> None
+          | Some value -> parse value)
+
+    let is_expired ~(now : float) (a : t) : bool =
+      match expires_at a with
+      | None -> true
+      | Some timestamp -> timestamp <= now
 
     let of_yojson (json : Yojson.Safe.t) : (t, string) result =
       let open Yojson.Safe.Util in

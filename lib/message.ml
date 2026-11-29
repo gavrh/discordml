@@ -83,20 +83,93 @@ module type Message = sig
   val message_snapshots : t -> snapshot list
   val role_subscription_data : t -> Role_subscription_data.t option
   val activity : t -> Message_activity.t option
+
+  type mention_parse = Users | Roles | Everyone
+
+  type allowed_mentions = {
+    parse : mention_parse list;
+    users : string list;
+    roles : string list;
+    everyone : bool option;
+    replied_user : bool option;
+  }
+
+  val allowed_mentions :
+    ?parse:mention_parse list ->
+    ?users:string list ->
+    ?roles:string list ->
+    ?everyone:bool ->
+    ?replied_user:bool ->
+    unit ->
+    allowed_mentions
+
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val of_yojson_partial : ?author:User.t -> Yojson.Safe.t -> (t, string) result
   val pp : Format.formatter -> t -> unit
   val show : t -> string
-  val reply : Rest.t -> t -> string -> unit
+  val fetch : Rest.t -> channel_id:string -> message_id:string -> t
+  val reply : Rest.t -> t -> ?nonce:string -> string -> unit
   val reply_file : Rest.t -> t -> Attachment.Upload.t -> unit
+
+  val send_files :
+    Rest.t ->
+    Channel.t ->
+    ?content:string ->
+    ?nonce:string ->
+    ?tts:bool ->
+    ?embeds:Embed.t list ->
+    ?components:Component.t list ->
+    ?allowed_mentions:allowed_mentions ->
+    Attachment.Upload.t list ->
+    t
+
+  val reply_files :
+    Rest.t ->
+    t ->
+    ?content:string ->
+    ?nonce:string ->
+    ?tts:bool ->
+    ?embeds:Embed.t list ->
+    ?components:Component.t list ->
+    ?allowed_mentions:allowed_mentions ->
+    Attachment.Upload.t list ->
+    t
+
   val edit : Rest.t -> t -> string -> unit
+
+  val edit_payload :
+    Rest.t ->
+    t ->
+    ?content:string ->
+    ?embeds:Embed.t list ->
+    ?components:Component.t list ->
+    ?allowed_mentions:allowed_mentions ->
+    ?attachments:Attachment.t list ->
+    ?flags:int ->
+    unit ->
+    t
+
   val delete : Rest.t -> t -> unit
+  val bulk_delete : Rest.t -> channel_id:string -> string list -> unit
+  val crosspost : Rest.t -> t -> t
+
+  val pins :
+    Rest.t ->
+    channel_id:string ->
+    ?before:string ->
+    ?limit:int ->
+    unit ->
+    t list
+
+  val pin : Rest.t -> t -> unit
+  val unpin : Rest.t -> t -> unit
 
   val list :
     Rest.t ->
     channel_id:string ->
     ?before:string ->
     ?after:string ->
+    ?around:string ->
     ?limit:int ->
     unit ->
     t list
@@ -191,6 +264,177 @@ include (
       m.role_subscription_data
 
     let activity (m : t) : Message_activity.t option = m.activity
+
+    type mention_parse = Users | Roles | Everyone
+
+    type allowed_mentions = {
+      parse : mention_parse list;
+      users : string list;
+      roles : string list;
+      everyone : bool option;
+      replied_user : bool option;
+    }
+
+    let allowed_mentions ?(parse = []) ?(users = []) ?(roles = []) ?everyone
+        ?replied_user () : allowed_mentions =
+      { parse; users; roles; everyone; replied_user }
+
+    let optional_string (key : string) (value : string option) :
+        (string * Yojson.Safe.t) list =
+      match value with None -> [] | Some value -> [ (key, `String value) ]
+
+    let optional_int (key : string) (value : int option) :
+        (string * Yojson.Safe.t) list =
+      match value with None -> [] | Some value -> [ (key, `Int value) ]
+
+    let optional_bool (key : string) (value : bool option) :
+        (string * Yojson.Safe.t) list =
+      match value with None -> [] | Some value -> [ (key, `Bool value) ]
+
+    let optional_list (key : string) (value : 'a list option)
+        (encode : 'a -> Yojson.Safe.t) : (string * Yojson.Safe.t) list =
+      match value with
+      | None -> []
+      | Some values -> [ (key, `List (List.map encode values)) ]
+
+    let embed_author_to_yojson (author : Embed.Author.t) : Yojson.Safe.t =
+      `Assoc
+        ([ ("name", `String author.name) ]
+        @ optional_string "url" author.url
+        @ optional_string "icon_url" author.icon_url
+        @ optional_string "proxy_icon_url" author.proxy_icon_url)
+
+    let embed_footer_to_yojson (footer : Embed.Footer.t) : Yojson.Safe.t =
+      `Assoc
+        ([ ("text", `String footer.text) ]
+        @ optional_string "icon_url" footer.icon_url
+        @ optional_string "proxy_icon_url" footer.proxy_icon_url)
+
+    let embed_image_to_yojson (image : Embed.Image.t) : Yojson.Safe.t =
+      `Assoc
+        ([ ("url", `String image.url) ]
+        @ optional_string "proxy_url" image.proxy_url
+        @ optional_int "height" image.height
+        @ optional_int "width" image.width)
+
+    let embed_video_to_yojson (video : Embed.Video.t) : Yojson.Safe.t =
+      `Assoc
+        (optional_string "url" video.url
+        @ optional_string "proxy_url" video.proxy_url
+        @ optional_int "height" video.height
+        @ optional_int "width" video.width)
+
+    let embed_provider_to_yojson (provider : Embed.Provider.t) : Yojson.Safe.t =
+      `Assoc
+        (optional_string "name" provider.name
+        @ optional_string "url" provider.url)
+
+    let embed_field_to_yojson (field : Embed.Field.t) : Yojson.Safe.t =
+      `Assoc
+        [
+          ("name", `String field.name);
+          ("value", `String field.value);
+          ("inline", `Bool field.inline);
+        ]
+
+    let embed_to_yojson (embed : Embed.t) : Yojson.Safe.t =
+      let optional_object key encode = function
+        | None -> []
+        | Some value -> [ (key, encode value) ]
+      in
+      `Assoc
+        (optional_string "title" (Embed.title embed)
+        @ optional_string "type" (Embed.type_ embed)
+        @ optional_string "description" (Embed.description embed)
+        @ optional_string "url" (Embed.url embed)
+        @ optional_string "timestamp" (Embed.timestamp embed)
+        @ optional_int "color" (Embed.color embed)
+        @ optional_object "footer" embed_footer_to_yojson (Embed.footer embed)
+        @ optional_object "image" embed_image_to_yojson (Embed.image embed)
+        @ optional_object "thumbnail" embed_image_to_yojson
+            (Embed.thumbnail embed)
+        @ optional_object "video" embed_video_to_yojson (Embed.video embed)
+        @ optional_object "provider" embed_provider_to_yojson
+            (Embed.provider embed)
+        @ optional_object "author" embed_author_to_yojson (Embed.author embed)
+        @
+        match Embed.fields embed with
+        | [] -> []
+        | fields ->
+            [ ("fields", `List (List.map embed_field_to_yojson fields)) ])
+
+    let mention_parse_to_string = function
+      | Users -> "users"
+      | Roles -> "roles"
+      | Everyone -> "everyone"
+
+    let allowed_mentions_to_yojson (mentions : allowed_mentions) : Yojson.Safe.t
+        =
+      let strings values =
+        `List (List.map (fun value -> `String value) values)
+      in
+      `Assoc
+        ((if mentions.parse = [] then []
+          else
+            [
+              ( "parse",
+                strings (List.map mention_parse_to_string mentions.parse) );
+            ])
+        @ (if mentions.users = [] then []
+           else [ ("users", strings mentions.users) ])
+        @ (if mentions.roles = [] then []
+           else [ ("roles", strings mentions.roles) ])
+        @ optional_bool "everyone" mentions.everyone
+        @ optional_bool "replied_user" mentions.replied_user)
+
+    let attachment_payload (uploads : Attachment.Upload.t list) :
+        (string * Yojson.Safe.t) list =
+      match uploads with
+      | [] -> []
+      | uploads ->
+          let attachments =
+            List.mapi
+              (fun index upload ->
+                Attachment.Upload.to_yojson ~id:(string_of_int index) upload)
+              uploads
+          in
+          [ ("attachments", `List attachments) ]
+
+    let file_parts (uploads : Attachment.Upload.t list) :
+        (string * string * string option) list =
+      List.map
+        (fun (upload : Attachment.Upload.t) ->
+          ( Attachment.Upload.name upload,
+            Attachment.Upload.content upload,
+            Attachment.Upload.content_type upload ))
+        uploads
+
+    let message_body ?content ?nonce ?tts ?embeds ?components ?allowed_mentions
+        ?reply_to uploads : string =
+      let mentions =
+        match allowed_mentions with
+        | None -> []
+        | Some mentions ->
+            [ ("allowed_mentions", allowed_mentions_to_yojson mentions) ]
+      in
+      let reference =
+        match reply_to with
+        | None -> []
+        | Some message_id ->
+            [
+              ( "message_reference",
+                `Assoc [ ("message_id", `String message_id) ] );
+            ]
+      in
+      let fields =
+        optional_string "content" content
+        @ optional_string "nonce" nonce
+        @ optional_bool "tts" tts
+        @ optional_list "embeds" embeds embed_to_yojson
+        @ optional_list "components" components Component.to_yojson
+        @ mentions @ reference
+      in
+      `Assoc (fields @ attachment_payload uploads) |> Yojson.Safe.to_string
 
     let string_list (json : Yojson.Safe.t) : string list =
       match json with
@@ -437,16 +681,30 @@ include (
         (t, string) result =
       of_yojson_impl ~partial:true ?author json
 
-    let reply (rest : Rest.t) (m : t) (content : string) : unit =
+    let decode (path : string) (resp : string) : t =
+      match of_yojson (Yojson.Safe.from_string resp) with
+      | Ok message -> message
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let decode_list (path : string) (resp : string) : t list =
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match of_yojson json with
+          | Ok message -> message
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let fetch (rest : Rest.t) ~(channel_id : string) ~(message_id : string) : t
+        =
+      let path = "/channels/" ^ channel_id ^ "/messages/" ^ message_id in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let reply (rest : Rest.t) (m : t) ?nonce (content : string) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/messages" in
-      let body =
-        `Assoc
-          [
-            ("content", `String content);
-            ("message_reference", `Assoc [ ("message_id", `String m.id) ]);
-          ]
-        |> Yojson.Safe.to_string
-      in
+      let body = message_body ~content ?nonce ~reply_to:m.id [] in
       let code, resp = Rest.request rest ~body Rest.Post path in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
@@ -454,21 +712,40 @@ include (
     let reply_file (rest : Rest.t) (m : t) (upload : Attachment.Upload.t) : unit
         =
       let path = "/channels/" ^ m.channel_id ^ "/messages" in
-      let body =
-        `Assoc
-          [ ("message_reference", `Assoc [ ("message_id", `String m.id) ]) ]
-        |> Yojson.Safe.to_string
-      in
-      let files =
-        [
-          ( Attachment.Upload.name upload,
-            Attachment.Upload.content upload,
-            Attachment.Upload.content_type upload );
-        ]
-      in
+      let body = message_body ~reply_to:m.id [ upload ] in
+      let files = file_parts [ upload ] in
       let code, resp = Rest.request rest ~body ~files Rest.Post path in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+
+    let send_files (rest : Rest.t) (channel : Channel.t) ?content ?nonce ?tts
+        ?embeds ?components ?allowed_mentions
+        (uploads : Attachment.Upload.t list) : t =
+      let path = "/channels/" ^ Channel.id channel ^ "/messages" in
+      let body =
+        message_body ?content ?nonce ?tts ?embeds ?components ?allowed_mentions
+          uploads
+      in
+      let code, resp =
+        Rest.request rest ~body ~files:(file_parts uploads) Rest.Post path
+      in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let reply_files (rest : Rest.t) (m : t) ?content ?nonce ?tts ?embeds
+        ?components ?allowed_mentions (uploads : Attachment.Upload.t list) : t =
+      let path = "/channels/" ^ m.channel_id ^ "/messages" in
+      let body =
+        message_body ?content ?nonce ?tts ?embeds ?components ?allowed_mentions
+          ~reply_to:m.id uploads
+      in
+      let code, resp =
+        Rest.request rest ~body ~files:(file_parts uploads) Rest.Post path
+      in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
 
     let edit (rest : Rest.t) (m : t) (content : string) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/messages/" ^ m.id in
@@ -479,39 +756,124 @@ include (
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
 
+    let attachment_edit_json (attachment : Attachment.t) : Yojson.Safe.t option
+        =
+      match Attachment.id attachment with
+      | None -> None
+      | Some id ->
+          Some
+            (`Assoc
+               ([ ("id", `String id) ]
+               @ optional_string "description"
+                   (Attachment.description attachment)
+               @ optional_string "filename" (Some (Attachment.name attachment))
+               ))
+
+    let edit_payload (rest : Rest.t) (m : t) ?content ?embeds ?components
+        ?allowed_mentions ?attachments ?flags () : t =
+      let path = "/channels/" ^ m.channel_id ^ "/messages/" ^ m.id in
+      let mentions =
+        match allowed_mentions with
+        | None -> []
+        | Some mentions ->
+            [ ("allowed_mentions", allowed_mentions_to_yojson mentions) ]
+      in
+      let attachment_fields =
+        match attachments with
+        | None -> []
+        | Some attachments -> (
+            let attachments =
+              List.filter_map attachment_edit_json attachments
+            in
+            match attachments with
+            | [] -> []
+            | attachments -> [ ("attachments", `List attachments) ])
+      in
+      let body =
+        `Assoc
+          (optional_string "content" content
+          @ optional_list "embeds" embeds embed_to_yojson
+          @ optional_list "components" components Component.to_yojson
+          @ mentions @ attachment_fields @ optional_int "flags" flags)
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
+      decode path resp
+
     let delete (rest : Rest.t) (m : t) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/messages/" ^ m.id in
       let code, resp = Rest.request rest Rest.Delete path in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
 
-    let list (rest : Rest.t) ~channel_id ?before ?after ?limit () : t list =
-      let base = "/channels/" ^ channel_id ^ "/messages" in
+    let bulk_delete (rest : Rest.t) ~(channel_id : string)
+        (message_ids : string list) : unit =
+      if List.length message_ids > 100 then
+        invalid_arg "Message.bulk_delete: at most 100 message ids";
+      let path = "/channels/" ^ channel_id ^ "/messages/bulk-delete" in
+      let body =
+        `Assoc
+          [ ("messages", `List (List.map (fun id -> `String id) message_ids)) ]
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+
+    let crosspost (rest : Rest.t) (m : t) : t =
+      let path =
+        "/channels/" ^ m.channel_id ^ "/messages/" ^ m.id ^ "/crosspost"
+      in
+      let code, resp = Rest.request rest Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let pins (rest : Rest.t) ~(channel_id : string) ?before ?limit () : t list =
+      let params =
+        (match before with Some v -> [ ("before", v) ] | None -> [])
+        @
+        match limit with
+        | Some v -> [ ("limit", string_of_int v) ]
+        | None -> []
+      in
+      let path = P_query.path ("/channels/" ^ channel_id ^ "/pins") params in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_list path resp
+
+    let pin (rest : Rest.t) (m : t) : unit =
+      let path = "/channels/" ^ m.channel_id ^ "/pins/" ^ m.id in
+      let code, resp = Rest.request rest Rest.Put path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+
+    let unpin (rest : Rest.t) (m : t) : unit =
+      let path = "/channels/" ^ m.channel_id ^ "/pins/" ^ m.id in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+
+    let list (rest : Rest.t) ~channel_id ?before ?after ?around ?limit () :
+        t list =
       let params =
         (match before with Some v -> [ ("before", v) ] | None -> [])
         @ (match after with Some v -> [ ("after", v) ] | None -> [])
+        @ (match around with Some v -> [ ("around", v) ] | None -> [])
         @
         match limit with
         | Some v -> [ ("limit", string_of_int v) ]
         | None -> []
       in
       let path =
-        match params with
-        | [] -> base
-        | _ ->
-            List.fold_left
-              (fun uri (k, v) -> Uri.add_query_param' uri (k, v))
-              (Uri.of_string base) params
-            |> Uri.to_string
+        P_query.path ("/channels/" ^ channel_id ^ "/messages") params
       in
       let code, resp = Rest.request rest Rest.Get path in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
-      Yojson.Safe.from_string resp
-      |> Yojson.Safe.Util.to_list
-      |> List.map (fun json ->
-          match of_yojson json with
-          | Ok m -> m
-          | Error msg -> failwith (path ^ ": " ^ msg))
+      decode_list path resp
   end :
     Message)

@@ -126,6 +126,7 @@ module type Component = sig
   val equal : t -> t -> bool
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
+  val to_yojson : t -> Yojson.Safe.t
 end
 
 include (
@@ -474,5 +475,136 @@ include (
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
+
+    let optional_string (key : string) (value : string option) :
+        (string * Yojson.Safe.t) list =
+      match value with None -> [] | Some value -> [ (key, `String value) ]
+
+    let optional_int (key : string) (value : int option) :
+        (string * Yojson.Safe.t) list =
+      match value with None -> [] | Some value -> [ (key, `Int value) ]
+
+    let optional_bool (key : string) (value : bool option) :
+        (string * Yojson.Safe.t) list =
+      match value with None -> [] | Some value -> [ (key, `Bool value) ]
+
+    let optional_nonempty_list (key : string) (value : Yojson.Safe.t list) :
+        (string * Yojson.Safe.t) list =
+      match value with [] -> [] | value -> [ (key, `List value) ]
+
+    let button_style_to_int = function
+      | Primary -> 1
+      | Secondary -> 2
+      | Success -> 3
+      | Danger -> 4
+      | Link -> 5
+      | Premium -> 6
+      | Unknown style -> style
+
+    let text_input_style_to_int = function
+      | Short -> 1
+      | Paragraph -> 2
+      | Unknown style -> style
+
+    let default_value_type_to_string = function
+      | User -> "user"
+      | Role -> "role"
+      | Channel -> "channel"
+      | Unknown value_type -> value_type
+
+    let emoji_to_yojson (emoji : Emoji.t) : Yojson.Safe.t =
+      `Assoc
+        (optional_string "id" (Emoji.id emoji)
+        @ optional_string "name" (Emoji.name emoji)
+        @ optional_bool "animated"
+            (if Emoji.animated emoji then Some true else None))
+
+    let select_option_to_yojson (option : Select_option.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("label", `String option.label);
+           ("value", `String option.value);
+           ("default", `Bool option.default);
+         ]
+        @ optional_string "description" option.description
+        @
+        match option.emoji with
+        | None -> []
+        | Some emoji -> [ ("emoji", emoji_to_yojson emoji) ])
+
+    let default_value_to_yojson (value : Default_value.t) : Yojson.Safe.t =
+      `Assoc
+        [
+          ("id", `String value.id);
+          ("type", `String (default_value_type_to_string value.type_));
+        ]
+
+    let select_to_yojson (select : Select.t) (type_ : int) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int type_); ("custom_id", `String (Select.custom_id select));
+         ]
+        @ optional_nonempty_list "options"
+            (List.map select_option_to_yojson (Select.options select))
+        @ optional_string "placeholder" (Select.placeholder select)
+        @ [
+            ("min_values", `Int (Select.min_values select));
+            ("max_values", `Int (Select.max_values select));
+            ("disabled", `Bool (Select.disabled select));
+          ]
+        @ optional_bool "required" (Select.required select)
+        @ optional_nonempty_list "channel_types"
+            (List.map
+               (fun channel_type -> `Int channel_type)
+               (Select.channel_types select))
+        @ optional_nonempty_list "default_values"
+            (List.map default_value_to_yojson (Select.default_values select)))
+
+    let button_to_yojson (button : Button.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 2);
+           ("style", `Int (button_style_to_int (Button.style button)));
+           ("disabled", `Bool (Button.disabled button));
+         ]
+        @ optional_string "label" (Button.label button)
+        @ optional_string "custom_id" (Button.custom_id button)
+        @ optional_string "url" (Button.url button)
+        @ optional_string "sku_id" (Button.sku_id button)
+        @
+        match Button.emoji button with
+        | None -> []
+        | Some emoji -> [ ("emoji", emoji_to_yojson emoji) ])
+
+    let text_input_to_yojson (input : Text_input.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 4);
+           ("custom_id", `String (Text_input.custom_id input));
+           ("style", `Int (text_input_style_to_int (Text_input.style input)));
+           ("label", `String (Text_input.label input));
+         ]
+        @ optional_int "min_length" (Text_input.min_length input)
+        @ optional_int "max_length" (Text_input.max_length input)
+        @ optional_bool "required" (Text_input.required input)
+        @ optional_string "value" (Text_input.value input)
+        @ optional_string "placeholder" (Text_input.placeholder input))
+
+    let rec to_yojson (component : t) : Yojson.Safe.t =
+      match component with
+      | Action_row children ->
+          `Assoc
+            [
+              ("type", `Int 1);
+              ("components", `List (List.map to_yojson children));
+            ]
+      | Button button -> button_to_yojson button
+      | String_select select -> select_to_yojson select 3
+      | User_select select -> select_to_yojson select 5
+      | Role_select select -> select_to_yojson select 6
+      | Mentionable_select select -> select_to_yojson select 7
+      | Channel_select select -> select_to_yojson select 8
+      | Text_input input -> text_input_to_yojson input
+      | Unknown unknown -> `Assoc [ ("type", `Int unknown) ]
   end :
     Component)
