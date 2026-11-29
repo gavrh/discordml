@@ -80,6 +80,55 @@ module type Guild = sig
   val merge : t -> Yojson.Safe.t -> (t, string) result
   val fetch : Rest.t -> string -> t
 
+  val edit :
+    Rest.t ->
+    guild_id:string ->
+    ?name:string ->
+    ?verification_level:int ->
+    ?default_message_notifications:int ->
+    ?explicit_content_filter:int ->
+    ?afk_channel_id:string option ->
+    ?afk_timeout:int ->
+    ?icon:string option ->
+    ?splash:string option ->
+    ?discovery_splash:string option ->
+    ?banner:string option ->
+    ?system_channel_id:string option ->
+    ?system_channel_flags:int ->
+    ?rules_channel_id:string option ->
+    ?public_updates_channel_id:string option ->
+    ?preferred_locale:string ->
+    ?features:string list ->
+    ?description:string option ->
+    ?premium_progress_bar_enabled:bool ->
+    ?safety_alerts_channel_id:string option ->
+    ?reason:string ->
+    unit ->
+    t
+
+  val edit_payload :
+    ?name:string ->
+    ?verification_level:int ->
+    ?default_message_notifications:int ->
+    ?explicit_content_filter:int ->
+    ?afk_channel_id:string option ->
+    ?afk_timeout:int ->
+    ?icon:string option ->
+    ?splash:string option ->
+    ?discovery_splash:string option ->
+    ?banner:string option ->
+    ?system_channel_id:string option ->
+    ?system_channel_flags:int ->
+    ?rules_channel_id:string option ->
+    ?public_updates_channel_id:string option ->
+    ?preferred_locale:string ->
+    ?features:string list ->
+    ?description:string option ->
+    ?premium_progress_bar_enabled:bool ->
+    ?safety_alerts_channel_id:string option ->
+    unit ->
+    Yojson.Safe.t
+
   val invites :
     Rest.t ->
     guild_id:string ->
@@ -707,6 +756,82 @@ include (
 
     let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
       Option.map (fun v -> (name, f v)) value
+
+    let optional (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) :
+        (string * Yojson.Safe.t) list =
+      match value with None -> [] | Some value -> [ (name, f value) ]
+
+    let nullable_string (name : string) (value : string option option) :
+        (string * Yojson.Safe.t) list =
+      match value with
+      | None -> []
+      | Some None -> [ (name, `Null) ]
+      | Some (Some value) -> [ (name, `String value) ]
+
+    let strings (values : string list) : Yojson.Safe.t =
+      `List (List.map (fun value -> `String value) values)
+
+    let reason_headers (reason : string option) : (string * string) list =
+      match reason with
+      | None -> []
+      | Some reason ->
+          [ ("X-Audit-Log-Reason", Uri.pct_encode ~component:`Generic reason) ]
+
+    let edit_payload ?name ?verification_level ?default_message_notifications
+        ?explicit_content_filter ?afk_channel_id ?afk_timeout ?icon ?splash
+        ?discovery_splash ?banner ?system_channel_id ?system_channel_flags
+        ?rules_channel_id ?public_updates_channel_id ?preferred_locale ?features
+        ?description ?premium_progress_bar_enabled ?safety_alerts_channel_id ()
+        : Yojson.Safe.t =
+      `Assoc
+        (optional "name" name (fun value -> `String value)
+        @ optional "verification_level" verification_level (fun value ->
+            `Int value)
+        @ optional "default_message_notifications" default_message_notifications
+            (fun value -> `Int value)
+        @ optional "explicit_content_filter" explicit_content_filter
+            (fun value -> `Int value)
+        @ nullable_string "afk_channel_id" afk_channel_id
+        @ optional "afk_timeout" afk_timeout (fun value -> `Int value)
+        @ nullable_string "icon" icon
+        @ nullable_string "splash" splash
+        @ nullable_string "discovery_splash" discovery_splash
+        @ nullable_string "banner" banner
+        @ nullable_string "system_channel_id" system_channel_id
+        @ optional "system_channel_flags" system_channel_flags (fun value ->
+            `Int value)
+        @ nullable_string "rules_channel_id" rules_channel_id
+        @ nullable_string "public_updates_channel_id" public_updates_channel_id
+        @ optional "preferred_locale" preferred_locale (fun value ->
+            `String value)
+        @ optional "features" features strings
+        @ nullable_string "description" description
+        @ optional "premium_progress_bar_enabled" premium_progress_bar_enabled
+            (fun value -> `Bool value)
+        @ nullable_string "safety_alerts_channel_id" safety_alerts_channel_id)
+
+    let edit (rest : Rest.t) ~(guild_id : string) ?name ?verification_level
+        ?default_message_notifications ?explicit_content_filter ?afk_channel_id
+        ?afk_timeout ?icon ?splash ?discovery_splash ?banner ?system_channel_id
+        ?system_channel_flags ?rules_channel_id ?public_updates_channel_id
+        ?preferred_locale ?features ?description ?premium_progress_bar_enabled
+        ?safety_alerts_channel_id ?reason () : t =
+      let path = "/guilds/" ^ guild_id in
+      let body =
+        edit_payload ?name ?verification_level ?default_message_notifications
+          ?explicit_content_filter ?afk_channel_id ?afk_timeout ?icon ?splash
+          ?discovery_splash ?banner ?system_channel_id ?system_channel_flags
+          ?rules_channel_id ?public_updates_channel_id ?preferred_locale
+          ?features ?description ?premium_progress_bar_enabled
+          ?safety_alerts_channel_id ()
+        |> Yojson.Safe.to_string
+      in
+      let code, resp =
+        Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
+      in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
+      decode path resp
 
     let invites (rest : Rest.t) ~(guild_id : string) ?with_counts
         ?with_expiration ?guild_scheduled_event_id () : Invite.t list =

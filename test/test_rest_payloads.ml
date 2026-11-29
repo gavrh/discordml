@@ -150,6 +150,56 @@ let test_component_payload () =
     (button |> member "disabled" |> to_bool)
     false
 
+let field name json = Yojson.Safe.Util.member name json
+
+let has_field name json =
+  match json with `Assoc fields -> List.mem_assoc name fields | _ -> false
+
+let test_guild_edit_payload () =
+  let payload =
+    Guild.edit_payload ~name:"guild" ~verification_level:2
+      ~default_message_notifications:1 ~explicit_content_filter:2
+      ~afk_channel_id:None ~afk_timeout:300 ~icon:None ~system_channel_flags:4
+      ~preferred_locale:"en-US" ~features:[ "COMMUNITY"; "NEWS" ]
+      ~description:(Some "desc") ~premium_progress_bar_enabled:true
+      ~safety_alerts_channel_id:(Some "s") ()
+  in
+  check_string "guild edit name"
+    (field "name" payload |> Yojson.Safe.Util.to_string)
+    "guild";
+  check_int "guild edit verification"
+    (field "verification_level" payload |> Yojson.Safe.Util.to_int)
+    2;
+  check_int "guild edit notifications"
+    (field "default_message_notifications" payload |> Yojson.Safe.Util.to_int)
+    1;
+  check_int "guild edit content filter"
+    (field "explicit_content_filter" payload |> Yojson.Safe.Util.to_int)
+    2;
+  check "guild edit afk null" (field "afk_channel_id" payload = `Null);
+  check "guild edit icon null" (field "icon" payload = `Null);
+  check_int "guild edit system flags"
+    (field "system_channel_flags" payload |> Yojson.Safe.Util.to_int)
+    4;
+  check_string "guild edit locale"
+    (field "preferred_locale" payload |> Yojson.Safe.Util.to_string)
+    "en-US";
+  check_list "guild edit features"
+    (field "features" payload |> Yojson.Safe.Util.to_list)
+    [ `String "COMMUNITY"; `String "NEWS" ];
+  check_string "guild edit description"
+    (field "description" payload |> Yojson.Safe.Util.to_string)
+    "desc";
+  check_bool "guild edit premium"
+    (field "premium_progress_bar_enabled" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "guild edit safety channel"
+    (field "safety_alerts_channel_id" payload |> Yojson.Safe.Util.to_string)
+    "s";
+  let empty = Guild.edit_payload () in
+  check "guild edit empty" (not (has_field "name" empty));
+  check "guild edit empty afk" (not (has_field "afk_channel_id" empty))
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
@@ -157,4 +207,5 @@ let () =
   test_token_decoding ();
   test_upload_payload ();
   test_component_payload ();
+  test_guild_edit_payload ();
   finish ()
