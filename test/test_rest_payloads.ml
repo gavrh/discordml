@@ -414,6 +414,20 @@ let test_ban_payloads () =
   check_list "bulk ban banned" (Guild_ban.banned_users result) [ "u1" ];
   check_list "bulk ban failed" (Guild_ban.failed_users result) [ "u2" ]
 
+let test_voice_state_payloads () =
+  let edit =
+    Voice_state.edit_payload ~channel_id:(Some "v") ~suppress:true ()
+  in
+  check_string "voice edit channel"
+    (field "channel_id" edit |> Yojson.Safe.Util.to_string)
+    "v";
+  check_bool "voice edit suppress"
+    (field "suppress" edit |> Yojson.Safe.Util.to_bool)
+    true;
+  let disconnect = Voice_state.edit_payload ~channel_id:None () in
+  check "voice edit disconnect" (field "channel_id" disconnect = `Null);
+  check "voice edit suppress omitted" (not (has_field "suppress" disconnect))
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
@@ -426,4 +440,5 @@ let () =
   test_role_payloads ();
   test_member_payloads ();
   test_ban_payloads ();
+  test_voice_state_payloads ();
   finish ()
