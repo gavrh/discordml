@@ -150,6 +150,284 @@ let test_component_payload () =
     (button |> member "disabled" |> to_bool)
     false
 
+let field name json = Yojson.Safe.Util.member name json
+
+let has_field name json =
+  match json with `Assoc fields -> List.mem_assoc name fields | _ -> false
+
+let test_guild_edit_payload () =
+  let payload =
+    Guild.edit_payload ~name:"guild" ~verification_level:2
+      ~default_message_notifications:1 ~explicit_content_filter:2
+      ~afk_channel_id:None ~afk_timeout:300 ~icon:None ~system_channel_flags:4
+      ~preferred_locale:"en-US" ~features:[ "COMMUNITY"; "NEWS" ]
+      ~description:(Some "desc") ~premium_progress_bar_enabled:true
+      ~safety_alerts_channel_id:(Some "s") ()
+  in
+  check_string "guild edit name"
+    (field "name" payload |> Yojson.Safe.Util.to_string)
+    "guild";
+  check_int "guild edit verification"
+    (field "verification_level" payload |> Yojson.Safe.Util.to_int)
+    2;
+  check_int "guild edit notifications"
+    (field "default_message_notifications" payload |> Yojson.Safe.Util.to_int)
+    1;
+  check_int "guild edit content filter"
+    (field "explicit_content_filter" payload |> Yojson.Safe.Util.to_int)
+    2;
+  check "guild edit afk null" (field "afk_channel_id" payload = `Null);
+  check "guild edit icon null" (field "icon" payload = `Null);
+  check_int "guild edit system flags"
+    (field "system_channel_flags" payload |> Yojson.Safe.Util.to_int)
+    4;
+  check_string "guild edit locale"
+    (field "preferred_locale" payload |> Yojson.Safe.Util.to_string)
+    "en-US";
+  check_list "guild edit features"
+    (field "features" payload |> Yojson.Safe.Util.to_list)
+    [ `String "COMMUNITY"; `String "NEWS" ];
+  check_string "guild edit description"
+    (field "description" payload |> Yojson.Safe.Util.to_string)
+    "desc";
+  check_bool "guild edit premium"
+    (field "premium_progress_bar_enabled" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "guild edit safety channel"
+    (field "safety_alerts_channel_id" payload |> Yojson.Safe.Util.to_string)
+    "s";
+  let empty = Guild.edit_payload () in
+  check "guild edit empty" (not (has_field "name" empty));
+  check "guild edit empty afk" (not (has_field "afk_channel_id" empty))
+
+let test_channel_payloads () =
+  let overwrite =
+    json {|{"id":"o","type":0,"allow":"1024","deny":"0"}|}
+    |> Channel.Overwrite.of_yojson |> ok "overwrite"
+  in
+  let emoji =
+    json {|{"id":"e","name":"wave"}|} |> Emoji.of_yojson |> ok "emoji"
+  in
+  let payload =
+    Channel.create_payload ~name:"general" ~type_:0 ~topic:"chat" ~nsfw:true
+      ~parent_id:"cat" ~position:2 ~rate_limit_per_user:10
+      ~permission_overwrites:[ overwrite ] ~default_reaction_emoji:emoji ()
+  in
+  check_string "channel create name"
+    (field "name" payload |> Yojson.Safe.Util.to_string)
+    "general";
+  check_int "channel create type"
+    (field "type" payload |> Yojson.Safe.Util.to_int)
+    0;
+  check_string "channel create topic"
+    (field "topic" payload |> Yojson.Safe.Util.to_string)
+    "chat";
+  check_bool "channel create nsfw"
+    (field "nsfw" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "channel create parent"
+    (field "parent_id" payload |> Yojson.Safe.Util.to_string)
+    "cat";
+  check_int "channel create position"
+    (field "position" payload |> Yojson.Safe.Util.to_int)
+    2;
+  check_int "channel create slowmode"
+    (field "rate_limit_per_user" payload |> Yojson.Safe.Util.to_int)
+    10;
+  let encoded_overwrite =
+    field "permission_overwrites" payload |> Yojson.Safe.Util.to_list |> List.hd
+  in
+  check_string "channel overwrite allow"
+    (field "allow" encoded_overwrite |> Yojson.Safe.Util.to_string)
+    "1024";
+  check_string "channel reaction emoji"
+    (field "default_reaction_emoji" payload
+    |> field "emoji_id" |> Yojson.Safe.Util.to_string)
+    "e";
+  let minimal = Channel.create_payload ~name:"minimal" () in
+  check "channel create minimal topic" (not (has_field "topic" minimal));
+  check "channel create minimal nsfw" (not (has_field "nsfw" minimal));
+  let edit =
+    Channel.edit_payload ~name:"renamed" ~nsfw:false ~rate_limit_per_user:10
+      ~archived:true ~applied_tags:[ "a"; "b" ] ()
+  in
+  check_string "channel edit name"
+    (field "name" edit |> Yojson.Safe.Util.to_string)
+    "renamed";
+  check_bool "channel edit nsfw"
+    (field "nsfw" edit |> Yojson.Safe.Util.to_bool)
+    false;
+  check_int "channel edit slowmode"
+    (field "rate_limit_per_user" edit |> Yojson.Safe.Util.to_int)
+    10;
+  check_bool "channel edit archived"
+    (field "archived" edit |> Yojson.Safe.Util.to_bool)
+    true;
+  check_list "channel edit tags"
+    (field "applied_tags" edit |> Yojson.Safe.Util.to_list)
+    [ `String "a"; `String "b" ];
+  let positions =
+    Channel.positions_payload
+      [
+        {
+          Channel.update_channel_id = "c1";
+          update_position = 3;
+          update_lock_permissions = Some true;
+          update_parent_id = Some "p";
+        };
+        {
+          Channel.update_channel_id = "c2";
+          update_position = 0;
+          update_lock_permissions = None;
+          update_parent_id = None;
+        };
+      ]
+  in
+  let updates = Yojson.Safe.Util.to_list positions in
+  let first = List.hd updates in
+  check_string "channel position id"
+    (field "id" first |> Yojson.Safe.Util.to_string)
+    "c1";
+  check_int "channel position"
+    (field "position" first |> Yojson.Safe.Util.to_int)
+    3;
+  check_bool "channel position lock"
+    (field "lock_permissions" first |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "channel position parent"
+    (field "parent_id" first |> Yojson.Safe.Util.to_string)
+    "p";
+  let second = List.nth updates 1 in
+  check "channel position lock omitted"
+    (not (has_field "lock_permissions" second));
+  check "channel position parent omitted" (not (has_field "parent_id" second))
+
+let test_role_payloads () =
+  let permissions =
+    Int64.logor Permission.view_channel Permission.manage_roles
+  in
+  let payload =
+    Role.create_payload ~name:"Mods" ~permissions ~color:0x00ff00 ~hoist:true
+      ~mentionable:true ~icon:(Some "data:image/png;base64,abc")
+      ~unicode_emoji:None ()
+  in
+  check_string "role create name"
+    (field "name" payload |> Yojson.Safe.Util.to_string)
+    "Mods";
+  check_string "role create permissions"
+    (field "permissions" payload |> Yojson.Safe.Util.to_string)
+    (Int64.to_string permissions);
+  check_int "role create color"
+    (field "color" payload |> Yojson.Safe.Util.to_int)
+    0x00ff00;
+  check_bool "role create hoist"
+    (field "hoist" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_bool "role create mentionable"
+    (field "mentionable" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "role create icon"
+    (field "icon" payload |> Yojson.Safe.Util.to_string)
+    "data:image/png;base64,abc";
+  check "role create unicode null" (field "unicode_emoji" payload = `Null);
+  let edit =
+    Role.edit_payload ~name:"Renamed" ~permissions:Permission.administrator ()
+  in
+  check_string "role edit name"
+    (field "name" edit |> Yojson.Safe.Util.to_string)
+    "Renamed";
+  check_string "role edit permissions"
+    (field "permissions" edit |> Yojson.Safe.Util.to_string)
+    (Int64.to_string Permission.administrator);
+  let positions =
+    Role.positions_payload [ ("r1", 1); ("r2", 2) ] |> Yojson.Safe.Util.to_list
+  in
+  let first = List.hd positions in
+  check_string "role position id"
+    (field "id" first |> Yojson.Safe.Util.to_string)
+    "r1";
+  check_int "role position"
+    (field "position" first |> Yojson.Safe.Util.to_int)
+    1
+
+let test_member_payloads () =
+  let add =
+    Member.add_payload ~access_token:"token" ~nick:"nick" ~roles:[ "r1"; "r2" ]
+      ~mute:true ~deaf:false ()
+  in
+  check_string "member add token"
+    (field "access_token" add |> Yojson.Safe.Util.to_string)
+    "token";
+  check_string "member add nick"
+    (field "nick" add |> Yojson.Safe.Util.to_string)
+    "nick";
+  check_list "member add roles"
+    (field "roles" add |> Yojson.Safe.Util.to_list)
+    [ `String "r1"; `String "r2" ];
+  check_bool "member add mute"
+    (field "mute" add |> Yojson.Safe.Util.to_bool)
+    true;
+  check_bool "member add deaf"
+    (field "deaf" add |> Yojson.Safe.Util.to_bool)
+    false;
+  let edit =
+    Member.edit_payload ~nick:None ~roles:[ "r1" ] ~channel_id:(Some "c")
+      ~communication_disabled_until:(Some "2026-01-01T00:00:00Z") ()
+  in
+  check "member edit nick null" (field "nick" edit = `Null);
+  check_list "member edit roles"
+    (field "roles" edit |> Yojson.Safe.Util.to_list)
+    [ `String "r1" ];
+  check_string "member edit channel"
+    (field "channel_id" edit |> Yojson.Safe.Util.to_string)
+    "c";
+  check_string "member edit timeout"
+    (field "communication_disabled_until" edit |> Yojson.Safe.Util.to_string)
+    "2026-01-01T00:00:00Z";
+  let nick = Member.edit_payload ~nick:(Some "new") () in
+  check_string "member edit nick"
+    (field "nick" nick |> Yojson.Safe.Util.to_string)
+    "new";
+  let empty = Member.edit_payload () in
+  check "member edit empty nick" (not (has_field "nick" empty))
+
+let test_ban_payloads () =
+  let create = Guild_ban.create_payload ~delete_message_seconds:3600 () in
+  check_int "ban create delete seconds"
+    (field "delete_message_seconds" create |> Yojson.Safe.Util.to_int)
+    3600;
+  let empty = Guild_ban.create_payload () in
+  check "ban create empty" (not (has_field "delete_message_seconds" empty));
+  let bulk =
+    Guild_ban.bulk_payload ~user_ids:[ "u1"; "u2" ] ~delete_message_seconds:0 ()
+  in
+  check_list "bulk ban users"
+    (field "user_ids" bulk |> Yojson.Safe.Util.to_list)
+    [ `String "u1"; `String "u2" ];
+  check_int "bulk ban delete seconds"
+    (field "delete_message_seconds" bulk |> Yojson.Safe.Util.to_int)
+    0;
+  let result =
+    json {|{"banned_users":["u1"],"failed_users":["u2"]}|}
+    |> Guild_ban.bulk_ban_result_of_yojson |> ok "bulk ban result"
+  in
+  check_list "bulk ban banned" (Guild_ban.banned_users result) [ "u1" ];
+  check_list "bulk ban failed" (Guild_ban.failed_users result) [ "u2" ]
+
+let test_voice_state_payloads () =
+  let edit =
+    Voice_state.edit_payload ~channel_id:(Some "v") ~suppress:true ()
+  in
+  check_string "voice edit channel"
+    (field "channel_id" edit |> Yojson.Safe.Util.to_string)
+    "v";
+  check_bool "voice edit suppress"
+    (field "suppress" edit |> Yojson.Safe.Util.to_bool)
+    true;
+  let disconnect = Voice_state.edit_payload ~channel_id:None () in
+  check "voice edit disconnect" (field "channel_id" disconnect = `Null);
+  check "voice edit suppress omitted" (not (has_field "suppress" disconnect))
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
@@ -157,4 +435,10 @@ let () =
   test_token_decoding ();
   test_upload_payload ();
   test_component_payload ();
+  test_guild_edit_payload ();
+  test_channel_payloads ();
+  test_role_payloads ();
+  test_member_payloads ();
+  test_ban_payloads ();
+  test_voice_state_payloads ();
   finish ()

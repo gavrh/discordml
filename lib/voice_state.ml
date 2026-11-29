@@ -28,6 +28,28 @@ module type Voice_state = sig
   val self_video : t -> bool option
   val suppress : t -> bool option
   val request_to_speak_timestamp : t -> string option
+  val fetch : Rest.t -> guild_id:string -> user_id:string -> t
+
+  val edit :
+    Rest.t ->
+    guild_id:string ->
+    user_id:string ->
+    ?channel_id:string option ->
+    ?suppress:bool ->
+    unit ->
+    unit
+
+  val edit_current :
+    Rest.t ->
+    guild_id:string ->
+    ?channel_id:string option ->
+    ?suppress:bool ->
+    unit ->
+    unit
+
+  val edit_payload :
+    ?channel_id:string option -> ?suppress:bool -> unit -> Yojson.Safe.t
+
   val pp : Format.formatter -> t -> unit
   val equal : t -> t -> bool
   val show : t -> string
@@ -101,5 +123,52 @@ include (
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
+
+    let decode (path : string) (resp : string) : t =
+      match of_yojson (Yojson.Safe.from_string resp) with
+      | Ok voice_state -> voice_state
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let nullable_string (name : string) (value : string option option) :
+        (string * Yojson.Safe.t) list =
+      match value with
+      | None -> []
+      | Some None -> [ (name, `Null) ]
+      | Some (Some value) -> [ (name, `String value) ]
+
+    let edit_payload ?channel_id ?suppress () : Yojson.Safe.t =
+      `Assoc
+        (nullable_string "channel_id" channel_id
+        @
+        match suppress with
+        | None -> []
+        | Some value -> [ ("suppress", `Bool value) ])
+
+    let fetch (rest : Rest.t) ~(guild_id : string) ~(user_id : string) : t =
+      let path = "/guilds/" ^ guild_id ^ "/voice-states/" ^ user_id in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let edit (rest : Rest.t) ~(guild_id : string) ~(user_id : string)
+        ?channel_id ?suppress () : unit =
+      let path = "/guilds/" ^ guild_id ^ "/voice-states/" ^ user_id in
+      let body =
+        edit_payload ?channel_id ?suppress () |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
+
+    let edit_current (rest : Rest.t) ~(guild_id : string) ?channel_id ?suppress
+        () : unit =
+      let path = "/guilds/" ^ guild_id ^ "/voice-states/@me" in
+      let body =
+        edit_payload ?channel_id ?suppress () |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
   end :
     Voice_state)
