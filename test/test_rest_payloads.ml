@@ -302,6 +302,54 @@ let test_channel_payloads () =
     (not (has_field "lock_permissions" second));
   check "channel position parent omitted" (not (has_field "parent_id" second))
 
+let test_role_payloads () =
+  let permissions =
+    Int64.logor Permission.view_channel Permission.manage_roles
+  in
+  let payload =
+    Role.create_payload ~name:"Mods" ~permissions ~color:0x00ff00 ~hoist:true
+      ~mentionable:true ~icon:(Some "data:image/png;base64,abc")
+      ~unicode_emoji:None ()
+  in
+  check_string "role create name"
+    (field "name" payload |> Yojson.Safe.Util.to_string)
+    "Mods";
+  check_string "role create permissions"
+    (field "permissions" payload |> Yojson.Safe.Util.to_string)
+    (Int64.to_string permissions);
+  check_int "role create color"
+    (field "color" payload |> Yojson.Safe.Util.to_int)
+    0x00ff00;
+  check_bool "role create hoist"
+    (field "hoist" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_bool "role create mentionable"
+    (field "mentionable" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "role create icon"
+    (field "icon" payload |> Yojson.Safe.Util.to_string)
+    "data:image/png;base64,abc";
+  check "role create unicode null" (field "unicode_emoji" payload = `Null);
+  let edit =
+    Role.edit_payload ~name:"Renamed" ~permissions:Permission.administrator ()
+  in
+  check_string "role edit name"
+    (field "name" edit |> Yojson.Safe.Util.to_string)
+    "Renamed";
+  check_string "role edit permissions"
+    (field "permissions" edit |> Yojson.Safe.Util.to_string)
+    (Int64.to_string Permission.administrator);
+  let positions =
+    Role.positions_payload [ ("r1", 1); ("r2", 2) ] |> Yojson.Safe.Util.to_list
+  in
+  let first = List.hd positions in
+  check_string "role position id"
+    (field "id" first |> Yojson.Safe.Util.to_string)
+    "r1";
+  check_int "role position"
+    (field "position" first |> Yojson.Safe.Util.to_int)
+    1
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
@@ -311,4 +359,5 @@ let () =
   test_component_payload ();
   test_guild_edit_payload ();
   test_channel_payloads ();
+  test_role_payloads ();
   finish ()
