@@ -63,7 +63,11 @@ module type Reaction = sig
 
   val pp : Format.formatter -> t -> unit
   val show : t -> string
-  val users : Rest.t -> t -> User.t list
+  val add_me : Rest.t -> t -> unit
+  val remove_me : Rest.t -> t -> unit
+  val remove_emoji : Rest.t -> t -> unit
+  val remove_all : Rest.t -> t -> unit
+  val users : Rest.t -> t -> ?after:string -> ?limit:int -> unit -> User.t list
   val remove_user : Rest.t -> t -> string -> unit
 end
 
@@ -148,12 +152,45 @@ include (
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
 
-    let reaction_path (r : t) : string =
-      "/channels/" ^ r.channel_id ^ "/messages/" ^ r.message_id ^ "/reactions/"
-      ^ Uri.pct_encode (emoji_identifier r)
+    let message_path (r : t) : string =
+      "/channels/" ^ r.channel_id ^ "/messages/" ^ r.message_id
 
-    let users (rest : Rest.t) (r : t) : User.t list =
+    let reaction_path (r : t) : string =
+      message_path r ^ "/reactions/" ^ Uri.pct_encode (emoji_identifier r)
+
+    let add_me (rest : Rest.t) (r : t) : unit =
+      let path = reaction_path r ^ "/@me" in
+      let code, resp = Rest.request rest Rest.Put path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+
+    let remove_me (rest : Rest.t) (r : t) : unit =
+      let path = reaction_path r ^ "/@me" in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+
+    let remove_emoji (rest : Rest.t) (r : t) : unit =
       let path = reaction_path r in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+
+    let remove_all (rest : Rest.t) (r : t) : unit =
+      let path = message_path r ^ "/reactions" in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+
+    let users (rest : Rest.t) (r : t) ?after ?limit () : User.t list =
+      let params =
+        (match after with Some v -> [ ("after", v) ] | None -> [])
+        @
+        match limit with
+        | Some v -> [ ("limit", string_of_int v) ]
+        | None -> []
+      in
+      let path = P_query.path (reaction_path r) params in
       let code, resp = Rest.request rest Rest.Get path in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
