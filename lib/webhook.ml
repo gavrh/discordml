@@ -60,6 +60,7 @@ module type Webhook = sig
     ?embeds:Yojson.Safe.t list ->
     ?components:Yojson.Safe.t list ->
     ?allowed_mentions:Yojson.Safe.t ->
+    ?attachments:Attachment.t list ->
     ?files:Attachment.Upload.t list ->
     unit ->
     Message.t
@@ -278,6 +279,19 @@ include (
             Attachment.Upload.content_type upload ))
         uploads
 
+    let attachment_to_yojson (attachment : Attachment.t) : Yojson.Safe.t option
+        =
+      match Attachment.id attachment with
+      | None -> None
+      | Some id ->
+          Some
+            (`Assoc
+               ([ ("id", `String id) ]
+               @ optional_string "description"
+                   (Attachment.description attachment)
+               @ optional_string "filename" (Some (Attachment.name attachment))
+               ))
+
     let decode_message (path : string) (resp : string) : Message.t =
       match Message.of_yojson (Yojson.Safe.from_string resp) with
       | Ok message -> message
@@ -294,7 +308,8 @@ include (
       decode_message display resp
 
     let edit_message (rest : Rest.t) (w : t) ~(message_id : string) ?content
-        ?embeds ?components ?allowed_mentions ?files () : Message.t =
+        ?embeds ?components ?allowed_mentions ?attachments ?files () : Message.t
+        =
       let suffix = "/messages/" ^ message_id in
       let params =
         match components with
@@ -303,15 +318,39 @@ include (
       in
       let path = token_path w suffix params in
       let display = display_path w suffix params in
+      let existing_attachments =
+        Option.map
+          (fun attachments -> List.filter_map attachment_to_yojson attachments)
+          attachments
+      in
+      let uploads =
+        match files with
+        | None | Some [] -> []
+        | Some uploads ->
+            List.mapi
+              (fun index upload ->
+                Attachment.Upload.to_yojson ~id:(string_of_int index) upload)
+              uploads
+      in
+      let attachment_fields =
+        match (existing_attachments, uploads) with
+        | None, [] -> []
+        | Some existing, [] -> [ ("attachments", `List existing) ]
+        | None, uploads -> [ ("attachments", `List uploads) ]
+        | Some existing, uploads ->
+            [ ("attachments", `List (existing @ uploads)) ]
+      in
+      let mentions =
+        match allowed_mentions with
+        | None -> []
+        | Some mentions -> [ ("allowed_mentions", mentions) ]
+      in
       let body =
         `Assoc
           (optional_string "content" content
           @ optional_list "embeds" embeds (fun value -> value)
           @ optional_list "components" components (fun value -> value)
-          @
-          match allowed_mentions with
-          | None -> []
-          | Some mentions -> [ ("allowed_mentions", mentions) ])
+          @ mentions @ attachment_fields)
         |> Yojson.Safe.to_string
       in
       let files = Option.fold ~none:[] ~some:file_parts files in
