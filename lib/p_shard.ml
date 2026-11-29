@@ -271,8 +271,8 @@ include (
         (match t.now with Some now -> Some (now ()) | None -> None);
       t.acked <- false
 
-    let heartbeat_loop on_event clock (sw : Eio.Switch.t) (conn : P_ws.t)
-        (t : t) : unit =
+    let heartbeat_loop clock (sw : Eio.Switch.t) (conn : P_ws.t) (t : t) : unit
+        =
       match t.heartbeat_interval with
       | None -> ()
       | Some interval ->
@@ -280,8 +280,6 @@ include (
           let rec loop first =
             if (not first) && not t.acked then begin
               P_ws.close conn;
-              emit on_event t
-                (Shard_error { message = "heartbeat ack timeout" });
               Eio.Switch.fail sw (Failure "heartbeat ack timeout")
             end
             else begin
@@ -429,8 +427,7 @@ include (
               t.status <- Identifying;
               emit on_event t (Shard_debug "identifying")
             end;
-            Eio.Fiber.fork ~sw (fun () ->
-                heartbeat_loop on_event clock sw conn t);
+            Eio.Fiber.fork ~sw (fun () -> heartbeat_loop clock sw conn t);
             resume conn t;
             listen on_event dispatch conn t
           with
