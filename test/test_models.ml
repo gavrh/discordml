@@ -1397,6 +1397,20 @@ let test_role_connection_metadata () =
     |> ok "serialized role connection metadata"
   in
   check_that (Application_role_connection.equal metadata roundtrip);
+  let description_only =
+    Application_role_connection.make
+      ~type_:Application_role_connection.Boolean_equal ~key:"verified"
+      ~name:"Verified" ~description:"Whether verified"
+      ~description_localizations:[ ("fr", "Si vérifié") ]
+      ()
+    |> Application_role_connection.to_yojson
+  in
+  check_string_opt "metadata description localization serialized"
+    Yojson.Safe.Util.(
+      description_only
+      |> member "description_localizations"
+      |> member "fr" |> to_string_option)
+    (Some "Si vérifié");
   let unknown =
     json {|{"type":99,"key":"custom","name":"Custom","description":"x"}|}
     |> Application_role_connection.of_yojson |> ok "unknown metadata"

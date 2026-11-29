@@ -163,19 +163,19 @@ include (
            ("name", `String t.name);
            ("description", `String t.description);
          ]
+        @ (if t.name_localizations = [] then []
+           else
+             [
+               ( "name_localizations",
+                 localizations_to_yojson t.name_localizations );
+             ])
         @
-        if t.name_localizations = [] then []
+        if t.description_localizations = [] then []
         else
           [
-            ("name_localizations", localizations_to_yojson t.name_localizations);
-          ]
-          @
-          if t.description_localizations = [] then []
-          else
-            [
-              ( "description_localizations",
-                localizations_to_yojson t.description_localizations );
-            ])
+            ( "description_localizations",
+              localizations_to_yojson t.description_localizations );
+          ])
 
     let decode (path : string) (resp : string) : t =
       match of_yojson (Yojson.Safe.from_string resp) with
