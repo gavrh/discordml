@@ -142,12 +142,9 @@ include (
 
     let expires_at (a : t) : float option =
       let parse value =
-        match Int64.of_string_opt value with
+        match Int64.of_string_opt ("0x" ^ value) with
         | Some timestamp -> Some (Int64.to_float timestamp)
-        | None -> (
-            match Int64.of_string_opt ("0x" ^ value) with
-            | Some timestamp -> Some (Int64.to_float timestamp)
-            | None -> None)
+        | None -> None
       in
       match a.url with
       | None -> None

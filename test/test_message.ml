@@ -227,6 +227,15 @@ let test_attachment_expiry () =
   check_bool "attachment expired after expiry"
     (Attachment.is_expired ~now:(expected +. 1.) signed)
     true;
+  let all_digit_hex = attachment "https://example.com/f.txt?ex=67500000" in
+  let all_digit_expected = Int64.to_float (Int64.of_string "0x67500000") in
+  check_that
+    (match Attachment.expires_at all_digit_hex with
+    | Some value -> value = all_digit_expected
+    | None -> false);
+  check_bool "attachment all-digit hex not expired"
+    (Attachment.is_expired ~now:(all_digit_expected -. 1.) all_digit_hex)
+    false;
   let unsigned =
     attachment "https://cdn.discordapp.com/attachments/1/2/f.txt"
   in
