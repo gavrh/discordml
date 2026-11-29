@@ -350,6 +350,47 @@ let test_role_payloads () =
     (field "position" first |> Yojson.Safe.Util.to_int)
     1
 
+let test_member_payloads () =
+  let add =
+    Member.add_payload ~access_token:"token" ~nick:"nick" ~roles:[ "r1"; "r2" ]
+      ~mute:true ~deaf:false ()
+  in
+  check_string "member add token"
+    (field "access_token" add |> Yojson.Safe.Util.to_string)
+    "token";
+  check_string "member add nick"
+    (field "nick" add |> Yojson.Safe.Util.to_string)
+    "nick";
+  check_list "member add roles"
+    (field "roles" add |> Yojson.Safe.Util.to_list)
+    [ `String "r1"; `String "r2" ];
+  check_bool "member add mute"
+    (field "mute" add |> Yojson.Safe.Util.to_bool)
+    true;
+  check_bool "member add deaf"
+    (field "deaf" add |> Yojson.Safe.Util.to_bool)
+    false;
+  let edit =
+    Member.edit_payload ~nick:None ~roles:[ "r1" ] ~channel_id:(Some "c")
+      ~communication_disabled_until:(Some "2026-01-01T00:00:00Z") ()
+  in
+  check "member edit nick null" (field "nick" edit = `Null);
+  check_list "member edit roles"
+    (field "roles" edit |> Yojson.Safe.Util.to_list)
+    [ `String "r1" ];
+  check_string "member edit channel"
+    (field "channel_id" edit |> Yojson.Safe.Util.to_string)
+    "c";
+  check_string "member edit timeout"
+    (field "communication_disabled_until" edit |> Yojson.Safe.Util.to_string)
+    "2026-01-01T00:00:00Z";
+  let nick = Member.edit_payload ~nick:(Some "new") () in
+  check_string "member edit nick"
+    (field "nick" nick |> Yojson.Safe.Util.to_string)
+    "new";
+  let empty = Member.edit_payload () in
+  check "member edit empty nick" (not (has_field "nick" empty))
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
@@ -360,4 +401,5 @@ let () =
   test_guild_edit_payload ();
   test_channel_payloads ();
   test_role_payloads ();
+  test_member_payloads ();
   finish ()
