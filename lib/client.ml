@@ -191,6 +191,9 @@ module type Client = sig
 
   val on_guild_member_add : t -> (t -> string -> Member.t -> unit) -> unit
 
+  val on_guild_member_available :
+    t -> (t -> Event_payload.Guild_member_available.t -> unit) -> unit
+
   val on_guild_member_remove :
     t -> (t -> Event_payload.Member_remove.t -> unit) -> unit
 
@@ -323,9 +326,13 @@ module type Client = sig
   val on_presence_update :
     t -> (t -> Presence.t option -> Presence.t -> unit) -> unit
 
-  val on_stage_instance_create : t -> (t -> unit) -> unit
-  val on_stage_instance_update : t -> (t -> unit) -> unit
-  val on_stage_instance_delete : t -> (t -> unit) -> unit
+  val on_stage_instance_create : t -> (t -> Stage_instance.t -> unit) -> unit
+
+  val on_stage_instance_update :
+    t -> (t -> Stage_instance.t option -> Stage_instance.t -> unit) -> unit
+
+  val on_stage_instance_delete :
+    t -> (t -> Event_payload.Stage_instance_delete.t -> unit) -> unit
 
   val on_typing_start : t -> (t -> Typing.t -> unit) -> unit
   val on_user_update : t -> (t -> User.t option -> User.t -> unit) -> unit
@@ -389,6 +396,7 @@ include (
       entitlement : Entitlement.t option;
       subscription : Subscription.t option;
       soundboard_sound : Soundboard_sound.t option;
+      stage_instance : Stage_instance.t option;
     }
 
     type collector = {
@@ -529,6 +537,9 @@ include (
       guild_available_handlers : (t -> Guild.t -> unit) list Atomic.t; [@opaque]
       guild_unavailable_handlers :
         (t -> Event_payload.Guild_unavailable.t -> unit) list Atomic.t;
+          [@opaque]
+      guild_member_available_handlers :
+        (t -> Event_payload.Guild_member_available.t -> unit) list Atomic.t;
           [@opaque]
       invalidated_handlers :
         (t -> Event_payload.Invalidated.t -> unit) list Atomic.t;
@@ -1570,6 +1581,21 @@ include (
                   put_user c (Member.user m)
               | None -> ())
           | Error msg -> log_decode_error c name msg)
+      | Discord_private.P_event.Guild_members_chunk -> (
+          match json |> member "guild_id" |> to_string_option with
+          | Some guild_id -> (
+              match json |> member "members" with
+              | `List members ->
+                  List.iter
+                    (fun member_json ->
+                      match Member.of_yojson member_json with
+                      | Ok m ->
+                          put_member c guild_id (User.id (Member.user m)) m;
+                          put_user c (Member.user m)
+                      | Error msg -> log_decode_error c name msg)
+                    members
+              | _ -> ())
+          | None -> ())
       | Discord_private.P_event.Guild_member_remove -> (
           match json |> member "guild_id" |> to_string_option with
           | Some guild_id -> (
@@ -1961,6 +1987,7 @@ include (
       let find_entitlement = entitlement in
       let find_subscription = subscription in
       let find_soundboard_sound = soundboard_sound in
+      let find_stage_instance = stage_instance in
       let open Yojson.Safe.Util in
       let empty =
         {
@@ -1981,6 +2008,7 @@ include (
           entitlement = None;
           subscription = None;
           soundboard_sound = None;
+          stage_instance = None;
         }
       in
       let with_guild guild_id =
@@ -2174,6 +2202,18 @@ include (
           match json |> member "guild_id" |> to_string_option with
           | Some guild_id -> { empty with guild = find_guild c guild_id }
           | None -> empty)
+      | Discord_private.P_event.Stage_instance_update
+      | Discord_private.P_event.Stage_instance_delete -> (
+          match
+            ( json |> member "guild_id" |> to_string_option,
+              json |> member "channel_id" |> to_string_option )
+          with
+          | Some guild_id, Some channel_id ->
+              {
+                empty with
+                stage_instance = find_stage_instance c ~guild_id ~channel_id;
+              }
+          | _ -> empty)
       | _ -> empty
 
     type reaction_event = {
@@ -3141,6 +3181,10 @@ include (
           | Some _, Error msg -> log_decode_error c "GUILD_MEMBER_ADD" msg
           | None, _ -> ())
 
+    let on_guild_member_available (c : t)
+        (f : t -> Event_payload.Guild_member_available.t -> unit) : unit =
+      add_typed c.guild_member_available_handlers f
+
     let on_guild_member_remove (c : t)
         (f : t -> Event_payload.Member_remove.t -> unit) : unit =
       add_handler c Discord_private.P_event.Guild_member_remove
@@ -3653,14 +3697,41 @@ include (
           | Ok presence -> f t snap.presence presence
           | Error msg -> log_decode_error c "PRESENCE_UPDATE" msg)
 
-    let on_stage_instance_create (c : t) (f : t -> unit) : unit =
-      add_untyped_handler c Discord_private.P_event.Stage_instance_create f
+    let on_stage_instance_create (c : t) (f : t -> Stage_instance.t -> unit) :
+        unit =
+      add_handler c Discord_private.P_event.Stage_instance_create
+        (fun t _ json ->
+          match Stage_instance.of_yojson json with
+          | Ok instance -> f t instance
+          | Error msg -> log_decode_error c "STAGE_INSTANCE_CREATE" msg)
 
-    let on_stage_instance_update (c : t) (f : t -> unit) : unit =
-      add_untyped_handler c Discord_private.P_event.Stage_instance_update f
+    let on_stage_instance_update (c : t)
+        (f : t -> Stage_instance.t option -> Stage_instance.t -> unit) : unit =
+      add_handler c Discord_private.P_event.Stage_instance_update
+        (fun t snap json ->
+          match Stage_instance.of_yojson json with
+          | Ok instance -> f t snap.stage_instance instance
+          | Error msg -> log_decode_error c "STAGE_INSTANCE_UPDATE" msg)
 
-    let on_stage_instance_delete (c : t) (f : t -> unit) : unit =
-      add_untyped_handler c Discord_private.P_event.Stage_instance_delete f
+    let on_stage_instance_delete (c : t)
+        (f : t -> Event_payload.Stage_instance_delete.t -> unit) : unit =
+      add_handler c Discord_private.P_event.Stage_instance_delete
+        (fun t snap json ->
+          let open Yojson.Safe.Util in
+          match
+            ( json |> member "guild_id" |> to_string_option,
+              json |> member "channel_id" |> to_string_option )
+          with
+          | Some guild_id, Some channel_id ->
+              f t
+                {
+                  Event_payload.Stage_instance_delete.guild_id;
+                  channel_id;
+                  stage_instance = snap.stage_instance;
+                }
+          | _ ->
+              log_decode_error c "STAGE_INSTANCE_DELETE"
+                "missing guild_id or channel_id")
 
     let on_typing_start (c : t) (f : t -> Typing.t -> unit) : unit =
       add_decoded_handler c Discord_private.P_event.Typing_start
@@ -3821,6 +3892,7 @@ include (
         sticker_delete_handlers = Atomic.make [];
         guild_available_handlers = Atomic.make [];
         guild_unavailable_handlers = Atomic.make [];
+        guild_member_available_handlers = Atomic.make [];
         invalidated_handlers = Atomic.make [];
         debug_handlers = Atomic.make [];
         warn_handlers = Atomic.make [];
@@ -3903,6 +3975,40 @@ include (
               | Some Discord_private.P_event.Message_reaction_remove_emoji ->
                   dispatch_reaction_remove_emoji ~sw c json
               | Some event ->
+                  let available_members =
+                    match event with
+                    | Discord_private.P_event.Guild_members_chunk -> (
+                        match json |> member "guild_id" |> to_string_option with
+                        | Some guild_id -> (
+                            match json |> member "members" with
+                            | `List members ->
+                                let decoded =
+                                  List.filter_map
+                                    (fun member_json ->
+                                      match Member.of_yojson member_json with
+                                      | Ok member -> Some member
+                                      | Error msg ->
+                                          log_decode_error c
+                                            "GUILD_MEMBERS_CHUNK" msg;
+                                          None)
+                                    members
+                                in
+                                Eio.Mutex.use_ro c.members_mutex (fun () ->
+                                    List.filter_map
+                                      (fun member ->
+                                        let user_id =
+                                          User.id (Member.user member)
+                                        in
+                                        if
+                                          Hashtbl.mem c.members
+                                            (guild_id, user_id)
+                                        then None
+                                        else Some (guild_id, member))
+                                      decoded)
+                            | _ -> [])
+                        | None -> [])
+                    | _ -> []
+                  in
                   let snap = snapshot_event c event json in
                   cache_event c event json;
                   route_voice_event c event json;
@@ -3987,6 +4093,18 @@ include (
                         | None -> [])
                     | _ -> []
                   in
+                  let member_available_actions =
+                    List.concat
+                      (List.map
+                         (fun (guild_id, member) ->
+                           let payload : Event_payload.Guild_member_available.t
+                               =
+                             { guild_id; member }
+                           in
+                           handler_actions c.guild_member_available_handlers
+                             (fun f -> f c payload))
+                         available_members)
+                  in
                   let generic_actions =
                     match event with
                     | Discord_private.P_event.Guild_create when unavailable ->
@@ -4003,7 +4121,8 @@ include (
                   in
                   fork_event_worker ~sw
                     ~event:(Discord_private.P_event.to_string event)
-                    (availability_actions @ diff_actions @ generic_actions)
+                    (availability_actions @ member_available_actions
+                   @ diff_actions @ generic_actions)
             in
             let rec spawn i =
               if i < info.shards then begin

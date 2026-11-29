@@ -460,3 +460,22 @@ module Shard_reconnecting = struct
   let shard_id (t : t) : int = t.shard_id
   let delay (t : t) : float = t.delay
 end
+
+module Guild_member_available = struct
+  type t = { guild_id : string; member : Member.t }
+
+  let guild_id (t : t) : string = t.guild_id
+  let member (t : t) : Member.t = t.member
+end
+
+module Stage_instance_delete = struct
+  type t = {
+    guild_id : string;
+    channel_id : string;
+    stage_instance : Stage_instance.t option;
+  }
+
+  let guild_id (t : t) : string = t.guild_id
+  let channel_id (t : t) : string = t.channel_id
+  let stage_instance (t : t) : Stage_instance.t option = t.stage_instance
+end

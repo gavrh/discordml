@@ -190,6 +190,10 @@ let test_client_lifecycle () =
   Client.on_shard_disconnect client (fun _ _ -> ());
   Client.on_shard_error client (fun _ _ -> ());
   Client.on_shard_reconnecting client (fun _ _ -> ());
+  Client.on_guild_member_available client (fun _ _ -> ());
+  Client.on_stage_instance_create client (fun _ _ -> ());
+  Client.on_stage_instance_update client (fun _ _ _ -> ());
+  Client.on_stage_instance_delete client (fun _ _ -> ());
   Client.destroy client;
   check_bool "destroyed client not ready" (Client.is_ready client) false;
   check_none "destroyed client ready_at" (Client.ready_at client)
@@ -244,6 +248,55 @@ let test_shard_event_payloads () =
     | _ -> false)
     true
 
+let test_stage_event_payload () =
+  let instance =
+    json
+      {|{"id":"s","guild_id":"g","channel_id":"c","topic":"Topic","privacy_level":2,"discoverable_disabled":true,"guild_scheduled_event_id":"e"}|}
+    |> Stage_instance.of_yojson |> ok "stage instance"
+  in
+  let payload =
+    {
+      Event_payload.Stage_instance_delete.guild_id = "g";
+      channel_id = "c";
+      stage_instance = Some instance;
+    }
+  in
+  check_string "stage delete guild_id"
+    (Event_payload.Stage_instance_delete.guild_id payload)
+    "g";
+  check_string "stage delete channel_id"
+    (Event_payload.Stage_instance_delete.channel_id payload)
+    "c";
+  check_string "stage delete instance id"
+    (Stage_instance.id
+       (Option.get (Event_payload.Stage_instance_delete.stage_instance payload)))
+    "s";
+  let empty =
+    {
+      Event_payload.Stage_instance_delete.guild_id = "g";
+      channel_id = "c";
+      stage_instance = None;
+    }
+  in
+  check_none "stage delete missing instance"
+    (Event_payload.Stage_instance_delete.stage_instance empty)
+
+let test_guild_member_available_payload () =
+  let member =
+    json {|{"user":{"id":"u","username":"a"}}|}
+    |> Member.of_yojson |> ok "available member"
+  in
+  let payload =
+    { Event_payload.Guild_member_available.guild_id = "g"; member }
+  in
+  check_string "available guild_id"
+    (Event_payload.Guild_member_available.guild_id payload)
+    "g";
+  check_string "available member user"
+    (User.id
+       (Member.user (Event_payload.Guild_member_available.member payload)))
+    "u"
+
 let () =
   test_voice_state ();
   test_typing ();
@@ -252,4 +305,6 @@ let () =
   test_client_empty_cache ();
   test_client_lifecycle ();
   test_shard_event_payloads ();
+  test_stage_event_payload ();
+  test_guild_member_available_payload ();
   finish ()
