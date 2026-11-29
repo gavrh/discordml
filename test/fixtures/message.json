@@ -1,0 +1,165 @@
+{
+  "id": "1000",
+  "channel_id": "2000",
+  "content": "hello **world**",
+  "author": {
+    "id": "1",
+    "username": "tester",
+    "global_name": "Tester",
+    "discriminator": "0",
+    "avatar": "abc",
+    "bot": true
+  },
+  "guild_id": "3000",
+  "type": 0,
+  "pinned": true,
+  "tts": false,
+  "timestamp": "2026-01-01T00:00:00.000000+00:00",
+  "edited_timestamp": null,
+  "attachments": [
+    {
+      "id": "4000",
+      "filename": "file.txt",
+      "content_type": "text/plain",
+      "size": 12,
+      "url": "https://cdn.example/file.txt",
+      "proxy_url": "https://proxy.example/file.txt",
+      "height": null,
+      "width": null,
+      "ephemeral": true,
+      "description": "a file",
+      "duration": 5,
+      "waveform": "abc",
+      "flags": 1
+    }
+  ],
+  "mentions": [{ "id": "2", "username": "other" }],
+  "reactions": [
+    {
+      "emoji": { "id": null, "name": "👍" },
+      "count": 2,
+      "me": true,
+      "count_details": { "burst": 0, "normal": 2 },
+      "burst_colors": [],
+      "me_burst": false
+    }
+  ],
+  "embeds": [
+    {
+      "title": "Embed",
+      "type": "rich",
+      "description": "desc",
+      "url": "https://example.com",
+      "timestamp": "2026-01-01T00:00:00.000000+00:00",
+      "color": 16711680,
+      "footer": { "text": "foot" },
+      "image": { "url": "https://img.example/a.png" },
+      "thumbnail": { "url": "https://img.example/b.png" },
+      "video": { "url": "https://video.example/a.mp4" },
+      "provider": { "name": "prov", "url": "https://provider.example" },
+      "author": { "name": "auth" },
+      "fields": [{ "name": "f", "value": "v", "inline": true }]
+    }
+  ],
+  "components": [
+    {
+      "type": 1,
+      "components": [
+        {
+          "type": 2,
+          "style": 1,
+          "label": "Click",
+          "custom_id": "btn",
+          "disabled": false
+        }
+      ]
+    }
+  ],
+  "sticker_items": [
+    {
+      "id": "5000",
+      "name": "sticker",
+      "description": "s",
+      "tags": "t",
+      "type": 1,
+      "format_type": 1,
+      "available": true,
+      "guild_id": "3000",
+      "sort_value": 1
+    }
+  ],
+  "member": {
+    "nick": "nick",
+    "roles": ["r1"],
+    "joined_at": "2026-01-01T00:00:00.000000+00:00",
+    "premium_since": null,
+    "deaf": false,
+    "mute": true,
+    "pending": false,
+    "communication_disabled_until": null,
+    "avatar": null
+  },
+  "nonce": "n",
+  "webhook_id": "6000",
+  "application_id": "7000",
+  "flags": 8,
+  "position": 3,
+  "referenced_message": {
+    "id": "1001",
+    "channel_id": "2000",
+    "content": "orig",
+    "author": { "id": "2", "username": "other" },
+    "type": 0
+  },
+  "thread": {
+    "id": "2001",
+    "type": 11,
+    "guild_id": "3000",
+    "name": "thread",
+    "thread_metadata": {
+      "archived": false,
+      "auto_archive_duration": 1440,
+      "locked": false
+    }
+  },
+  "mention_everyone": true,
+  "mention_roles": ["r1", "r2"],
+  "mention_channels": [
+    { "id": "2002", "guild_id": "3000", "type": 0, "name": "general" }
+  ],
+  "interaction": {
+    "id": "i1",
+    "type": 2,
+    "name": "cmd",
+    "user": { "id": "1", "username": "tester" }
+  },
+  "poll": {
+    "question": { "text": "Q", "emoji": { "name": "👍" } },
+    "answers": [{ "answer_id": 1, "poll_media": { "text": "A" } }],
+    "expiry": "2026-01-02T00:00:00.000000+00:00",
+    "allow_multiselect": true,
+    "layout_type": 1,
+    "results": {
+      "is_finalized": true,
+      "answer_counts": [{ "id": 1, "count": 2, "me_voted": true }]
+    }
+  },
+  "message_snapshots": [
+    {
+      "message": {
+        "id": "1002",
+        "channel_id": "2000",
+        "content": "snap",
+        "author": { "id": "2", "username": "other" },
+        "type": 0
+      }
+    }
+  ],
+  "role_subscription_data": {
+    "role_subscription_listing_id": "9000",
+    "tier_name": "Tier",
+    "total_months_subscribed": 3,
+    "is_renewal": true
+  },
+  "activity": { "type": 3, "party_id": "party" }
+}

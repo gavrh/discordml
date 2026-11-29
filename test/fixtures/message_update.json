@@ -1,0 +1,59 @@
+{
+  "id": "1000",
+  "channel_id": "2000",
+  "guild_id": "3000",
+  "content": "edited",
+  "author": { "id": "1", "username": "tester" },
+  "attachments": [],
+  "embeds": [{ "title": "e" }],
+  "mentions": [],
+  "mention_roles": ["r1"],
+  "mention_everyone": false,
+  "mention_channels": [
+    { "id": "c", "guild_id": "g", "type": 0, "name": "n" }
+  ],
+  "components": [],
+  "edited_timestamp": "2026-01-01T00:01:00.000000+00:00",
+  "pinned": true,
+  "flags": 1,
+  "tts": false,
+  "type": 0,
+  "timestamp": "2026-01-01T00:00:00.000000+00:00",
+  "reactions": [],
+  "sticker_items": [],
+  "nonce": "n",
+  "webhook_id": "w",
+  "application_id": "a",
+  "thread": { "id": "t", "type": 11 },
+  "referenced_message": {
+    "id": "r",
+    "channel_id": "c",
+    "content": "x",
+    "author": { "id": "2", "username": "u" }
+  },
+  "interaction": {
+    "id": "i",
+    "type": 2,
+    "name": "n",
+    "user": { "id": "1", "username": "tester" }
+  },
+  "poll": { "question": { "text": "q" }, "answers": [] },
+  "message_snapshots": [
+    {
+      "message": {
+        "id": "s",
+        "channel_id": "c",
+        "content": "x",
+        "author": { "id": "2", "username": "u" }
+      }
+    }
+  ],
+  "role_subscription_data": {
+    "role_subscription_listing_id": "l",
+    "tier_name": "t",
+    "total_months_subscribed": 1,
+    "is_renewal": false
+  },
+  "activity": { "type": 1, "party_id": "p" },
+  "position": 2
+}

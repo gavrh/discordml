@@ -1,0 +1,181 @@
+open Discord
+open Test_util
+
+let test_voice_state () =
+  let state =
+    load "voice_state.json" |> Voice_state.of_yojson |> ok "voice state"
+  in
+  check_string_opt "voice guild_id" (Voice_state.guild_id state) (Some "g");
+  check_string_opt "voice channel_id" (Voice_state.channel_id state) (Some "c");
+  check_string "voice user_id" (Voice_state.user_id state) "u";
+  check_string "voice session_id" (Voice_state.session_id state) "session";
+  check_some "voice member" (Voice_state.member state);
+  check_bool_opt "voice deaf" (Voice_state.deaf state) (Some false);
+  check_bool_opt "voice mute" (Voice_state.mute state) (Some true);
+  check_bool_opt "voice self_deaf" (Voice_state.self_deaf state) (Some false);
+  check_bool_opt "voice self_mute" (Voice_state.self_mute state) (Some true);
+  check_bool_opt "voice self_stream"
+    (Voice_state.self_stream state)
+    (Some false);
+  check_bool_opt "voice self_video" (Voice_state.self_video state) (Some true);
+  check_bool_opt "voice suppress" (Voice_state.suppress state) (Some false);
+  check_some "voice request_to_speak_timestamp"
+    (Voice_state.request_to_speak_timestamp state);
+  let minimal =
+    json {|{"user_id":"u","session_id":"s"}|}
+    |> Voice_state.of_yojson |> ok "minimal voice state"
+  in
+  check_none "minimal voice guild_id" (Voice_state.guild_id minimal);
+  check_none "minimal voice channel_id" (Voice_state.channel_id minimal);
+  check_none "minimal voice member" (Voice_state.member minimal);
+  check_none "minimal voice deaf" (Voice_state.deaf minimal);
+  is_error "voice state without user"
+    (Voice_state.of_yojson (json {|{"session_id":"s"}|}))
+  |> ignore
+
+let test_typing () =
+  let typing =
+    json
+      {|{"channel_id":"c","guild_id":"g","user_id":"u","timestamp":1234567890,"member":{"user":{"id":"u","username":"a"}}}|}
+    |> Typing.of_yojson |> ok "typing"
+  in
+  check_string "typing channel_id" (Typing.channel_id typing) "c";
+  check_string_opt "typing guild_id" (Typing.guild_id typing) (Some "g");
+  check_string "typing user_id" (Typing.user_id typing) "u";
+  check_string_opt "typing timestamp" (Typing.timestamp typing)
+    (Some "1234567890");
+  check_some "typing member" (Typing.member typing);
+  let string_timestamp =
+    json
+      {|{"channel_id":"c","user_id":"u","timestamp":"2026-01-01","guild_id":5}|}
+    |> Typing.of_yojson |> ok "string typing"
+  in
+  check_string_opt "typing string timestamp"
+    (Typing.timestamp string_timestamp)
+    (Some "2026-01-01");
+  check_none "typing bad guild_id" (Typing.guild_id string_timestamp);
+  let bad_member =
+    json {|{"channel_id":"c","user_id":"u","member":{"nick":1}}|}
+    |> Typing.of_yojson |> ok "bad member typing"
+  in
+  check_none "typing bad member" (Typing.member bad_member);
+  is_error "typing without channel"
+    (Typing.of_yojson (json {|{"user_id":"u"}|}))
+  |> ignore
+
+let test_event_payload_records () =
+  let delete =
+    {
+      Event_payload.Message_delete.id = "m";
+      channel_id = "c";
+      guild_id = Some "g";
+      message = None;
+    }
+  in
+  check_string "delete id" (Event_payload.Message_delete.id delete) "m";
+  check_string "delete channel_id"
+    (Event_payload.Message_delete.channel_id delete)
+    "c";
+  check_string_opt "delete guild_id"
+    (Event_payload.Message_delete.guild_id delete)
+    (Some "g");
+  check_none "delete message" (Event_payload.Message_delete.message delete);
+  let guild_delete =
+    { Event_payload.Guild_delete.id = "g"; unavailable = true; guild = None }
+  in
+  check_bool "guild delete unavailable"
+    (Event_payload.Guild_delete.unavailable guild_delete)
+    true;
+  check_none "guild delete guild"
+    (Event_payload.Guild_delete.guild guild_delete);
+  let voice_server =
+    {
+      Event_payload.Voice_server_update.token = "t";
+      guild_id = "g";
+      endpoint = Some "endpoint";
+    }
+  in
+  check_string "voice endpoint"
+    (Option.get (Event_payload.Voice_server_update.endpoint voice_server))
+    "endpoint";
+  let permission =
+    {
+      Event_payload.Application_command_permissions_update.id = "p";
+      type_ = 1;
+      permission = false;
+    }
+  in
+  check_string "permission id"
+    (Event_payload.Application_command_permissions_update.permission_id
+       permission)
+    "p";
+  check_int "permission type"
+    (Event_payload.Application_command_permissions_update.permission_type
+       permission)
+    1;
+  check_bool "permission flag"
+    (Event_payload.Application_command_permissions_update.permission_permission
+       permission)
+    false
+
+let test_reaction_event_payload () =
+  let emoji =
+    json {|{"id":"e","name":"wave","animated":true}|}
+    |> Emoji.of_yojson |> ok "emoji"
+  in
+  let details = Reaction.Count_details.make ~burst:1 ~normal:2 in
+  let reaction =
+    Reaction.make ~channel_id:"c" ~message_id:"m" ~emoji ~count:3 ~me:true
+      ~count_details:details ~burst_colors:[ "#ffffff" ] ~me_burst:true
+  in
+  let payload =
+    {
+      Event_payload.Message_reaction.reaction;
+      user_id = "u";
+      user = None;
+      details = { Event_payload.Reaction_details.burst = true; type_ = 1 };
+    }
+  in
+  check_string "reaction event user_id"
+    (Event_payload.Message_reaction.user_id payload)
+    "u";
+  check_string "reaction event emoji"
+    (Reaction.emoji_identifier
+       (Event_payload.Message_reaction.reaction payload))
+    "wave:e";
+  check_bool "reaction event burst"
+    (Event_payload.Reaction_details.burst
+       (Event_payload.Message_reaction.details payload))
+    true;
+  check_int "reaction count_details burst"
+    (Reaction.Count_details.burst
+       (Reaction.count_details
+          (Event_payload.Message_reaction.reaction payload)))
+    1
+
+let test_client_empty_cache () =
+  let client = Client.create Intent.all in
+  check_none "empty client user" (Client.user client);
+  check_none "empty client token" (Client.token client);
+  check_none "empty client guild" (Client.guild client "g");
+  check_none "empty client channel" (Client.channel client "c");
+  check_none "empty client member"
+    (Client.member client ~guild_id:"g" ~user_id:"u");
+  check_none "empty client presence"
+    (Client.presence client ~guild_id:"g" ~user_id:"u");
+  check_none "empty client message"
+    (Client.message client ~channel_id:"c" ~message_id:"m");
+  check_none "empty client user_by_id" (Client.user_by_id client "u");
+  check_none "empty client role" (Client.role client ~guild_id:"g" ~role_id:"r");
+  check_list "empty client guilds" (Client.guilds client) [];
+  check_list "empty client channels" (Client.channels client ~guild_id:"g") [];
+  check_list "empty client members" (Client.members client ~guild_id:"g") [];
+  check_list "empty client messages" (Client.messages client ~channel_id:"c") []
+
+let () =
+  test_voice_state ();
+  test_typing ();
+  test_event_payload_records ();
+  test_reaction_event_payload ();
+  test_client_empty_cache ();
+  finish ()

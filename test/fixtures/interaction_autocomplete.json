@@ -1,0 +1,27 @@
+{
+  "id": "i4",
+  "application_id": "app1",
+  "type": 4,
+  "token": "fake-interaction-token",
+  "data": {
+    "id": "cmd",
+    "name": "search",
+    "type": 1,
+    "options": [
+      {
+        "type": 1,
+        "name": "sub",
+        "description": "",
+        "options": [
+          {
+            "type": 3,
+            "name": "q",
+            "description": "",
+            "focused": true,
+            "value": "ab"
+          }
+        ]
+      }
+    ]
+  }
+}

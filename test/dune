@@ -1,0 +1,13 @@
+(tests
+ (names
+  test_message
+  test_interaction
+  test_commands
+  test_models
+  test_events
+  test_rest_payloads
+  test_voice
+  test_live)
+ (libraries discord yojson uri eio eio_main)
+ (deps
+  (glob_files fixtures/*.json)))
