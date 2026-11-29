@@ -205,9 +205,54 @@ module type Channel = sig
   val create : string -> t
   val with_last_message_id : t -> string -> t
   val of_yojson : Yojson.Safe.t -> (t, string) result
-  val send : Rest.t -> t -> string -> unit
+  val send : Rest.t -> t -> ?nonce:string -> string -> unit
   val send_file : Rest.t -> t -> Attachment.Upload.t -> unit
   val fetch : Rest.t -> string -> t
+
+  val edit :
+    Rest.t ->
+    t ->
+    ?name:string ->
+    ?type_:int ->
+    ?position:int ->
+    ?topic:string ->
+    ?nsfw:bool ->
+    ?rate_limit_per_user:int ->
+    ?bitrate:int ->
+    ?user_limit:int ->
+    ?rtc_region:string ->
+    ?video_quality_mode:int ->
+    ?permission_overwrites:Overwrite.t list ->
+    ?parent_id:string ->
+    ?default_auto_archive_duration:int ->
+    ?flags:int ->
+    ?archived:bool ->
+    ?auto_archive_duration:int ->
+    ?locked:bool ->
+    ?invitable:bool ->
+    ?applied_tags:string list ->
+    ?available_tags:Forum_tag.t list ->
+    ?default_reaction_emoji:Emoji.t ->
+    ?default_sort_order:int ->
+    ?default_forum_layout:int ->
+    ?default_thread_rate_limit_per_user:int ->
+    unit ->
+    t
+
+  val delete : Rest.t -> t -> unit
+  val create_overwrite : Rest.t -> t -> Overwrite.t -> t
+  val edit_overwrite : Rest.t -> t -> Overwrite.t -> t
+  val delete_overwrite : Rest.t -> t -> string -> unit
+  val trigger_typing : Rest.t -> t -> unit
+  val create_dm : Rest.t -> recipient_id:string -> t
+  val create_group_dm : Rest.t -> access_tokens:string list -> t
+
+  val add_group_dm_recipient :
+    Rest.t -> channel_id:string -> user_id:string -> access_token:string -> unit
+
+  val remove_group_dm_recipient :
+    Rest.t -> channel_id:string -> user_id:string -> unit
+
   val pp : Format.formatter -> t -> unit
   val equal : t -> t -> bool
   val show : t -> string
@@ -754,10 +799,16 @@ include (
       | Ok c -> c
       | Error msg -> failwith (path ^ ": " ^ msg)
 
-    let send (rest : Rest.t) (c : t) (content : string) : unit =
+    let send (rest : Rest.t) (c : t) ?nonce (content : string) : unit =
       let path = "/channels/" ^ (common_of c).id ^ "/messages" in
       let body =
-        `Assoc [ ("content", `String content) ] |> Yojson.Safe.to_string
+        `Assoc
+          (("content", `String content)
+          ::
+          (match nonce with
+          | Some nonce -> [ ("nonce", `String nonce) ]
+          | None -> []))
+        |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
       if code < 200 || code >= 300 then
@@ -766,6 +817,13 @@ include (
     let send_file (rest : Rest.t) (c : t) (upload : Attachment.Upload.t) : unit
         =
       let path = "/channels/" ^ (common_of c).id ^ "/messages" in
+      let body =
+        `Assoc
+          [
+            ("attachments", `List [ Attachment.Upload.to_yojson ~id:"0" upload ]);
+          ]
+        |> Yojson.Safe.to_string
+      in
       let files =
         [
           ( Attachment.Upload.name upload,
@@ -773,7 +831,7 @@ include (
             Attachment.Upload.content_type upload );
         ]
       in
-      let code, resp = Rest.request rest ~files Rest.Post path in
+      let code, resp = Rest.request rest ~body ~files Rest.Post path in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
 
@@ -833,6 +891,190 @@ include (
 
     let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
       Option.map (fun v -> (name, f v)) value
+
+    let optional_field (name : string) (encode : 'a -> Yojson.Safe.t) :
+        'a option -> (string * Yojson.Safe.t) list = function
+      | None -> []
+      | Some value -> [ (name, encode value) ]
+
+    let strings (values : string list) : Yojson.Safe.t =
+      `List (List.map (fun value -> `String value) values)
+
+    let default_reaction_emoji_to_yojson (emoji : Emoji.t) : Yojson.Safe.t =
+      `Assoc
+        (optional_field "emoji_id" (fun value -> `String value) (Emoji.id emoji)
+        @ optional_field "emoji_name"
+            (fun value -> `String value)
+            (Emoji.name emoji))
+
+    let overwrite_to_yojson (overwrite : Overwrite.t) : Yojson.Safe.t =
+      `Assoc
+        [
+          ("id", `String (Overwrite.id overwrite));
+          ("type", `Int (Overwrite.type_ overwrite));
+          ("allow", `String (Permission.to_string (Overwrite.allow overwrite)));
+          ("deny", `String (Permission.to_string (Overwrite.deny overwrite)));
+        ]
+
+    let forum_tag_to_yojson (tag : Forum_tag.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("id", `String (Forum_tag.id tag));
+           ("name", `String (Forum_tag.name tag));
+           ("moderated", `Bool (Forum_tag.moderated tag));
+         ]
+        @ optional_field "emoji_id"
+            (fun value -> `String value)
+            (Forum_tag.emoji_id tag)
+        @ optional_field "emoji_name"
+            (fun value -> `String value)
+            (Forum_tag.emoji_name tag))
+
+    let edit (rest : Rest.t) (c : t) ?name ?type_ ?position ?topic ?nsfw
+        ?rate_limit_per_user ?bitrate ?user_limit ?rtc_region
+        ?video_quality_mode ?permission_overwrites ?parent_id
+        ?default_auto_archive_duration ?flags ?archived ?auto_archive_duration
+        ?locked ?invitable ?applied_tags ?available_tags ?default_reaction_emoji
+        ?default_sort_order ?default_forum_layout
+        ?default_thread_rate_limit_per_user () : t =
+      let path = "/channels/" ^ (common_of c).id in
+      let body =
+        `Assoc
+          (optional_field "name" (fun value -> `String value) name
+          @ optional_field "type" (fun value -> `Int value) type_
+          @ optional_field "position" (fun value -> `Int value) position
+          @ optional_field "topic" (fun value -> `String value) topic
+          @ optional_field "nsfw" (fun value -> `Bool value) nsfw
+          @ optional_field "rate_limit_per_user"
+              (fun value -> `Int value)
+              rate_limit_per_user
+          @ optional_field "bitrate" (fun value -> `Int value) bitrate
+          @ optional_field "user_limit" (fun value -> `Int value) user_limit
+          @ optional_field "rtc_region" (fun value -> `String value) rtc_region
+          @ optional_field "video_quality_mode"
+              (fun value -> `Int value)
+              video_quality_mode
+          @ optional_field "permission_overwrites"
+              (fun values -> `List (List.map overwrite_to_yojson values))
+              permission_overwrites
+          @ optional_field "parent_id" (fun value -> `String value) parent_id
+          @ optional_field "default_auto_archive_duration"
+              (fun value -> `Int value)
+              default_auto_archive_duration
+          @ optional_field "flags" (fun value -> `Int value) flags
+          @ optional_field "archived" (fun value -> `Bool value) archived
+          @ optional_field "auto_archive_duration"
+              (fun value -> `Int value)
+              auto_archive_duration
+          @ optional_field "locked" (fun value -> `Bool value) locked
+          @ optional_field "invitable" (fun value -> `Bool value) invitable
+          @ optional_field "applied_tags" strings applied_tags
+          @ optional_field "available_tags"
+              (fun values -> `List (List.map forum_tag_to_yojson values))
+              available_tags
+          @ optional_field "default_reaction_emoji"
+              default_reaction_emoji_to_yojson default_reaction_emoji
+          @ optional_field "default_sort_order"
+              (fun value -> `Int value)
+              default_sort_order
+          @ optional_field "default_forum_layout"
+              (fun value -> `Int value)
+              default_forum_layout
+          @ optional_field "default_thread_rate_limit_per_user"
+              (fun value -> `Int value)
+              default_thread_rate_limit_per_user)
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let delete (rest : Rest.t) (c : t) : unit =
+      let path = "/channels/" ^ (common_of c).id in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+
+    let upsert_overwrite (rest : Rest.t) (c : t) (overwrite : Overwrite.t) : t =
+      let path =
+        "/channels/" ^ (common_of c).id ^ "/permissions/"
+        ^ Overwrite.id overwrite
+      in
+      let body =
+        `Assoc
+          [
+            ("type", `Int (Overwrite.type_ overwrite));
+            ("allow", `String (Permission.to_string (Overwrite.allow overwrite)));
+            ("deny", `String (Permission.to_string (Overwrite.deny overwrite)));
+          ]
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Put path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let create_overwrite (rest : Rest.t) (c : t) (overwrite : Overwrite.t) : t =
+      upsert_overwrite rest c overwrite
+
+    let edit_overwrite (rest : Rest.t) (c : t) (overwrite : Overwrite.t) : t =
+      upsert_overwrite rest c overwrite
+
+    let delete_overwrite (rest : Rest.t) (c : t) (overwrite_id : string) : unit
+        =
+      let path =
+        "/channels/" ^ (common_of c).id ^ "/permissions/" ^ overwrite_id
+      in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+
+    let trigger_typing (rest : Rest.t) (c : t) : unit =
+      let path = "/channels/" ^ (common_of c).id ^ "/typing" in
+      let code, resp = Rest.request rest Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+
+    let create_dm (rest : Rest.t) ~(recipient_id : string) : t =
+      let path = "/users/@me/channels" in
+      let body =
+        `Assoc [ ("recipient_id", `String recipient_id) ]
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let create_group_dm (rest : Rest.t) ~(access_tokens : string list) : t =
+      let path = "/users/@me/channels" in
+      let body =
+        `Assoc [ ("access_tokens", strings access_tokens) ]
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let add_group_dm_recipient (rest : Rest.t) ~(channel_id : string)
+        ~(user_id : string) ~(access_token : string) : unit =
+      let path = "/channels/" ^ channel_id ^ "/recipients/" ^ user_id in
+      let body =
+        `Assoc [ ("access_token", `String access_token) ]
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Put path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+
+    let remove_group_dm_recipient (rest : Rest.t) ~(channel_id : string)
+        ~(user_id : string) : unit =
+      let path = "/channels/" ^ channel_id ^ "/recipients/" ^ user_id in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
 
     let start_thread_from_message (rest : Rest.t) ~(channel_id : string)
         ~(message_id : string) ~(name : string) ?auto_archive_duration
