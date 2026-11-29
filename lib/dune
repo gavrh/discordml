@@ -2,7 +2,10 @@
  (name discord)
  (public_name discord)
  (modules
+  application
   application_command
+  application_emoji
+  application_role_connection
   attachment
   audit_log
   auto_moderation
