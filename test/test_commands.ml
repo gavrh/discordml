@@ -308,6 +308,48 @@ let test_option_values () =
   check_none "default option required"
     (Application_command.Command_option.required defaults)
 
+let test_command_permissions () =
+  let permissions =
+    json
+      {|{"id":"1","application_id":"2","guild_id":"3","permissions":[{"id":"4","type":1,"permission":true},{"id":"5","type":3,"permission":false}]}|}
+    |> Application_command.Permissions.of_yojson |> ok "command permissions"
+  in
+  check_int "command permission entries"
+    (List.length (Application_command.Permissions.permissions permissions))
+    2;
+  let role_entry =
+    List.nth (Application_command.Permissions.permissions permissions) 0
+  in
+  check_that
+    (Application_command.Permissions.Entry.type_ role_entry
+    = Application_command.Permissions.Role);
+  check_bool "command permission role allowed"
+    (Application_command.Permissions.Entry.permission role_entry)
+    true;
+  let channel_entry =
+    List.nth (Application_command.Permissions.permissions permissions) 1
+  in
+  check_that
+    (Application_command.Permissions.Entry.type_ channel_entry
+    = Application_command.Permissions.Channel);
+  check_bool "command permission channel denied"
+    (Application_command.Permissions.Entry.permission channel_entry)
+    false;
+  let roundtrip =
+    Application_command.Permissions.to_yojson permissions
+    |> Application_command.Permissions.of_yojson
+    |> ok "serialized command permissions"
+  in
+  check_that (Application_command.Permissions.equal permissions roundtrip);
+  let unknown =
+    json {|{"id":"6","type":99,"permission":true}|}
+    |> Application_command.Permissions.Entry.of_yojson
+    |> ok "unknown permission type"
+  in
+  check_that
+    (Application_command.Permissions.Entry.type_ unknown
+    = Application_command.Permissions.Unknown 99)
+
 let () =
   test_command_make_defaults ();
   test_command_serialization ();
@@ -315,4 +357,5 @@ let () =
   test_choices ();
   test_command_options ();
   test_option_values ();
+  test_command_permissions ();
   finish ()

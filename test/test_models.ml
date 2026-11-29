@@ -1312,6 +1312,155 @@ let test_reaction () =
        (json {|{"emoji":{"name":"n"}}|}))
   |> ignore
 
+let test_application () =
+  let application =
+    json
+      {|{"id":"1","name":"App","bot_public":true,"bot_require_code_grant":false,"bot":{"id":"2","username":"bot"},"owner":{"id":"3","username":"owner"},"team":{"icon":null,"id":"4","name":"Team","owner_user_id":"3","members":[{"membership_state":2,"team_id":"4","role":"admin","user":{"id":"3","username":"owner"}}]},"flags":8192,"tags":["utility"],"install_params":{"scopes":["bot","applications.commands"],"permissions":"2048"}}|}
+    |> Application.of_yojson |> ok "application"
+  in
+  check_string "application bot"
+    (Application.bot application |> Option.get |> User.id)
+    "2";
+  check_string "application owner"
+    (Application.owner application |> Option.get |> User.id)
+    "3";
+  let team = Application.team application |> Option.get in
+  check_string "application team" (Team.name team) "Team";
+  let member = Team.members team |> List.hd in
+  check_int "application team member state"
+    (Team.Member.membership_state member)
+    2;
+  check_string "application team member role" (Team.Member.role member) "admin";
+  check_string "application team member user"
+    (Team.Member.user member |> User.id)
+    "3";
+  check_int "application flags" (Application.flags application) 8192;
+  check_list "application tags" (Application.tags application) [ "utility" ];
+  let params = Application.install_params application |> Option.get in
+  check_list "application install scopes"
+    (Application.Install_params.scopes params)
+    [ "bot"; "applications.commands" ];
+  check_int64 "application install permissions"
+    (Application.Install_params.permissions params)
+    2048L;
+  let roundtrip =
+    Application.Install_params.to_yojson params
+    |> Application.Install_params.of_yojson
+    |> ok "serialized install params"
+  in
+  check_that (Application.Install_params.equal params roundtrip);
+  is_error "application without id"
+    (Application.of_yojson (json {|{"name":"x"}|}))
+  |> ignore
+
+let test_application_emoji () =
+  let emoji =
+    json
+      {|{"id":"1","name":"LUL","roles":[],"user":{"id":"2","username":"uploader"},"require_colons":true,"managed":false,"animated":true}|}
+    |> Application_emoji.of_yojson |> ok "application emoji"
+  in
+  let value = Application_emoji.emoji emoji in
+  check_string_opt "application emoji name" (Emoji.name value) (Some "LUL");
+  check_bool "application emoji animated" (Emoji.animated value) true;
+  check_string "application emoji uploader"
+    (Application_emoji.user emoji |> Option.get |> User.id)
+    "2"
+
+let test_sku () =
+  let sku =
+    json
+      {|{"id":"1","type":5,"application_id":"2","name":"Premium","slug":"premium","flags":128}|}
+    |> Sku.of_yojson |> ok "sku"
+  in
+  check_int "sku type" (Sku.type_ sku) 5;
+  check_string "sku slug" (Sku.slug sku) "premium";
+  check_int "sku flags" (Sku.flags sku) 128;
+  is_error "sku without id" (Sku.of_yojson (json {|{"name":"x"}|})) |> ignore
+
+let test_role_connection_metadata () =
+  let metadata =
+    json
+      {|{"type":7,"key":"is_verified","name":"Verified","description":"Whether verified","name_localizations":{"fr":"Vérifié"},"description_localizations":{"fr":"Si vérifié"}}|}
+    |> Application_role_connection.of_yojson
+    |> ok "role connection metadata"
+  in
+  check_that
+    (Application_role_connection.type_ metadata
+    = Application_role_connection.Boolean_equal);
+  check_string_opt "metadata name localization"
+    (List.assoc_opt "fr"
+       (Application_role_connection.name_localizations metadata))
+    (Some "Vérifié");
+  let roundtrip =
+    Application_role_connection.to_yojson metadata
+    |> Application_role_connection.of_yojson
+    |> ok "serialized role connection metadata"
+  in
+  check_that (Application_role_connection.equal metadata roundtrip);
+  let unknown =
+    json {|{"type":99,"key":"custom","name":"Custom","description":"x"}|}
+    |> Application_role_connection.of_yojson |> ok "unknown metadata"
+  in
+  check_that
+    (Application_role_connection.type_ unknown
+    = Application_role_connection.Unknown 99)
+
+let test_oauth2_authorization () =
+  let authorization =
+    json
+      {|{"application":{"id":"1","name":"App"},"scopes":["identify","guilds"],"expires":"2026-01-01T00:00:00+00:00","user":{"id":"2","username":"user"}}|}
+    |> Oauth2.Authorization.of_yojson |> ok "authorization"
+  in
+  check_string "authorization application"
+    (Oauth2.Authorization.application authorization |> Application.id)
+    "1";
+  check_list "authorization scopes"
+    (Oauth2.Authorization.scopes authorization)
+    [ "identify"; "guilds" ];
+  check_string "authorization user"
+    (Oauth2.Authorization.user authorization |> Option.get |> User.id)
+    "2";
+  let without_user =
+    json
+      {|{"application":{"id":"1","name":"App"},"scopes":[],"expires":"2026-01-01T00:00:00+00:00"}|}
+    |> Oauth2.Authorization.of_yojson
+    |> ok "authorization without user"
+  in
+  check_none "authorization without user"
+    (Oauth2.Authorization.user without_user);
+  is_error "authorization without application"
+    (Oauth2.Authorization.of_yojson
+       (json {|{"scopes":[],"expires":"2026-01-01T00:00:00+00:00"}|}))
+  |> ignore
+
+let test_user_guilds_and_member () =
+  let guild =
+    json
+      {|{"id":"1","name":"Guild","owner":true,"permissions":"8","features":["COMMUNITY"],"approximate_member_count":10,"approximate_presence_count":2}|}
+    |> User.Guild.of_yojson |> ok "user guild"
+  in
+  check_bool "user guild owner" (User.Guild.owner guild) true;
+  check_bool "user guild permissions"
+    (Permission.has (User.Guild.permissions guild) Permission.administrator)
+    true;
+  check_int_opt "user guild member count"
+    (User.Guild.approximate_member_count guild)
+    (Some 10);
+  let member =
+    json
+      {|{"nick":"nick","roles":["1","2"],"joined_at":"2026-01-01T00:00:00+00:00","deaf":false,"mute":true,"pending":false,"communication_disabled_until":"2026-01-02T00:00:00+00:00"}|}
+    |> User.Guild_member.of_yojson |> ok "guild member"
+  in
+  check_string_opt "guild member nick"
+    (User.Guild_member.nick member)
+    (Some "nick");
+  check_list "guild member roles" (User.Guild_member.roles member) [ "1"; "2" ];
+  check_bool "guild member mute" (User.Guild_member.mute member) true;
+  check_bool "guild member deaf" (User.Guild_member.deaf member) false;
+  check_string_opt "guild member timeout"
+    (User.Guild_member.communication_disabled_until member)
+    (Some "2026-01-02T00:00:00+00:00")
+
 let () =
   test_permission ();
   test_intent ();
@@ -1347,4 +1496,10 @@ let () =
   test_small_models ();
   test_poll ();
   test_reaction ();
+  test_application ();
+  test_application_emoji ();
+  test_sku ();
+  test_role_connection_metadata ();
+  test_oauth2_authorization ();
+  test_user_guilds_and_member ();
   finish ()
