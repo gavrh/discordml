@@ -318,7 +318,8 @@ module type Channel = sig
     unit ->
     Yojson.Safe.t
 
-  val delete : Rest.t -> t -> ?reason:string -> unit -> unit
+  val delete : Rest.t -> t -> unit
+  val delete_with_reason : Rest.t -> t -> reason:string -> unit -> unit
 
   type position_update = {
     update_channel_id : string;
@@ -1223,13 +1224,19 @@ include (
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
 
-    let delete (rest : Rest.t) (c : t) ?reason () : unit =
+    let delete_request (rest : Rest.t) (c : t) ?reason () : unit =
       let path = "/channels/" ^ (common_of c).id in
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) Rest.Delete path
       in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+
+    let delete (rest : Rest.t) (c : t) : unit = delete_request rest c ()
+
+    let delete_with_reason (rest : Rest.t) (c : t) ~(reason : string) () : unit
+        =
+      delete_request rest c ~reason ()
 
     let upsert_overwrite (rest : Rest.t) (c : t) (overwrite : Overwrite.t) : t =
       let path =
