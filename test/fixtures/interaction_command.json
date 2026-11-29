@@ -1,0 +1,75 @@
+{
+  "id": "i1",
+  "application_id": "app1",
+  "type": 2,
+  "token": "fake-interaction-token",
+  "version": 1,
+  "guild_id": "g1",
+  "channel_id": "c1",
+  "channel": {
+    "id": "c1",
+    "type": 0,
+    "name": "general",
+    "permissions": "1024"
+  },
+  "member": {
+    "user": { "id": "u1", "username": "alice", "discriminator": "0" },
+    "nick": "al",
+    "roles": ["r1"],
+    "joined_at": "2026-01-01T00:00:00.000000+00:00"
+  },
+  "app_permissions": "2048",
+  "locale": "en-US",
+  "guild_locale": "en-GB",
+  "data": {
+    "id": "cmd1",
+    "name": "greet",
+    "type": 1,
+    "guild_id": "g1",
+    "options": [
+      {
+        "type": 1,
+        "name": "sub",
+        "description": "sub",
+        "options": [
+          {
+            "type": 3,
+            "name": "who",
+            "description": "who",
+            "required": true,
+            "value": "alice",
+            "focused": false
+          }
+        ]
+      }
+    ],
+    "resolved": {
+      "users": {
+        "u1": { "id": "u1", "username": "alice" },
+        "u2": { "id": "u2", "username": "bob" }
+      },
+      "members": {
+        "u1": { "nick": "al", "roles": ["r1"] },
+        "u2": { "nick": "bob" },
+        "u3": { "nick": "ghost" }
+      },
+      "roles": {
+        "r1": { "id": "r1", "name": "role", "permissions": "8" }
+      },
+      "channels": {
+        "c1": { "id": "c1", "type": 0, "name": "general" }
+      },
+      "messages": {
+        "m1": {
+          "id": "m1",
+          "channel_id": "c1",
+          "author": { "id": "u2" },
+          "content": "hi"
+        }
+      },
+      "attachments": {
+        "a1": { "id": "a1", "filename": "f.txt" }
+      }
+    }
+  }
+}

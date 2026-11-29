@@ -1,0 +1,65 @@
+{
+  "audit_log_entries": [
+    {
+      "id": "a1",
+      "action_type": 10,
+      "target_id": "t",
+      "user_id": "u",
+      "reason": "why",
+      "changes": [
+        { "key": "name", "old_value": "old", "new_value": "new" },
+        { "key": "count", "old_value": 1, "new_value": 2 },
+        { "key": "flag", "old_value": true, "new_value": false },
+        { "key": "tags", "old_value": [], "new_value": ["a", "b"] },
+        {
+          "key": "roles",
+          "old_value": [{ "id": "r1", "name": "r" }],
+          "new_value": null
+        },
+        {
+          "key": "overwrites",
+          "old_value": [
+            { "id": "r1", "type": 0, "allow": "1", "deny": "0" }
+          ],
+          "new_value": [{ "id": "r1", "type": 0, "allow": "2" }]
+        }
+      ],
+      "options": {
+        "application_id": "app",
+        "channel_id": "c",
+        "count": 2,
+        "delete_member_days": "1",
+        "id": "x",
+        "members_removed": "1",
+        "message_id": "m",
+        "role_name": "r",
+        "type": 5,
+        "integration_type": "discord"
+      }
+    },
+    {
+      "id": "a2",
+      "changes": [{ "key": "type", "new_value": { "unexpected": true } }],
+      "options": { "type": "string-type" }
+    }
+  ],
+  "users": [{ "id": "u1", "username": "a" }],
+  "webhooks": [{ "id": "w1" }],
+  "integrations": [
+    { "id": "i1", "name": "n", "account": { "id": "a", "name": "an" } }
+  ],
+  "threads": [{ "id": "t1", "type": 11 }],
+  "application_commands": [
+    { "id": "cmd", "name": "n", "application_id": "app" }
+  ],
+  "auto_moderation_rules": [
+    {
+      "id": "am",
+      "guild_id": "g",
+      "name": "n",
+      "creator_id": "u",
+      "trigger_metadata": {}
+    }
+  ],
+  "guild_scheduled_events": [{ "id": "se", "guild_id": "g", "name": "n" }]
+}

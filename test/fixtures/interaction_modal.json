@@ -1,0 +1,29 @@
+{
+  "id": "i3",
+  "application_id": "app1",
+  "type": 5,
+  "token": "fake-interaction-token",
+  "data": {
+    "custom_id": "modal1",
+    "components": [
+      {
+        "type": 1,
+        "components": [
+          {
+            "type": 4,
+            "custom_id": "name",
+            "style": 1,
+            "label": "Name",
+            "value": "Alice"
+          },
+          {
+            "type": 4,
+            "custom_id": "bio",
+            "style": 2,
+            "label": "Bio"
+          }
+        ]
+      }
+    ]
+  }
+}

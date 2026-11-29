@@ -1,0 +1,19 @@
+{
+  "guild_id": "g",
+  "channel_id": "c",
+  "user_id": "u",
+  "member": {
+    "user": { "id": "u", "username": "a" },
+    "nick": "n",
+    "roles": ["r1"]
+  },
+  "session_id": "session",
+  "deaf": false,
+  "mute": true,
+  "self_deaf": false,
+  "self_mute": true,
+  "self_stream": false,
+  "self_video": true,
+  "suppress": false,
+  "request_to_speak_timestamp": "2026-01-01T00:00:00.000000+00:00"
+}

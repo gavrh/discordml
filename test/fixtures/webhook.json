@@ -1,0 +1,14 @@
+{
+  "id": "w",
+  "type": 1,
+  "guild_id": "g",
+  "channel_id": "c",
+  "user": { "id": "u", "username": "a" },
+  "name": "hook",
+  "avatar": "a",
+  "token": "fake-webhook-token",
+  "application_id": "app",
+  "source_guild": { "id": "sg", "name": "SG", "icon": "i" },
+  "source_channel": { "id": "sc", "type": 0 },
+  "url": "https://discord.com/api/webhooks/w/fake-webhook-token"
+}

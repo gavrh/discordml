@@ -1,0 +1,102 @@
+{
+  "id": "g1",
+  "name": "Malformed",
+  "channels": [
+    {
+      "id": "c1",
+      "type": 0,
+      "name": "ok"
+    },
+    {
+      "type": 0,
+      "name": "missing id"
+    },
+    {
+      "id": 5,
+      "type": 0,
+      "name": "bad id"
+    }
+  ],
+  "roles": "not a list",
+  "emojis": [
+    {
+      "id": "e1",
+      "name": "ok"
+    },
+    {
+      "id": 5,
+      "name": "bad"
+    }
+  ],
+  "members": [
+    {
+      "user": {
+        "id": "u1",
+        "username": "a"
+      }
+    },
+    {
+      "nick": "no user"
+    }
+  ],
+  "presences": [
+    {
+      "user": {
+        "id": "u1",
+        "username": "a"
+      },
+      "status": "online",
+      "activities": [
+        {
+          "type": 0,
+          "created_at": 0
+        },
+        {
+          "name": "Game",
+          "type": 0
+        }
+      ]
+    },
+    {
+      "user": {
+        "id": "u2",
+        "username": "b"
+      },
+      "status": "idle"
+    }
+  ],
+  "stickers": [
+    {
+      "id": "s1",
+      "name": "ok"
+    },
+    {
+      "id": 5,
+      "name": "bad"
+    }
+  ],
+  "guild_scheduled_events": [
+    {
+      "id": "se1",
+      "guild_id": "g1",
+      "name": "ok"
+    },
+    {
+      "guild_id": "g1",
+      "name": "no id"
+    }
+  ],
+  "stage_instances": [
+    {
+      "id": "si1",
+      "guild_id": "g1",
+      "channel_id": "c1",
+      "topic": "ok"
+    },
+    {
+      "id": "si2",
+      "guild_id": "g1",
+      "topic": "no channel"
+    }
+  ]
+}

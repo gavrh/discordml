@@ -1,0 +1,162 @@
+{
+  "id": "g1",
+  "name": "Guild",
+  "icon": "icon",
+  "owner_id": "o",
+  "unavailable": false,
+  "member_count": 10,
+  "channels": [
+    {
+      "id": "c1",
+      "type": 0,
+      "guild_id": "g1",
+      "name": "general",
+      "position": 0,
+      "permission_overwrites": [
+        { "id": "r1", "type": 0, "allow": "1024", "deny": "8" }
+      ],
+      "parent_id": "cat",
+      "nsfw": false,
+      "flags": 0,
+      "topic": "t",
+      "last_message_id": "m",
+      "rate_limit_per_user": 5,
+      "default_auto_archive_duration": 1440,
+      "default_thread_rate_limit_per_user": 10
+    }
+  ],
+  "roles": [
+    {
+      "id": "r1",
+      "name": "Role",
+      "color": 255,
+      "hoist": true,
+      "position": 1,
+      "permissions": "8",
+      "managed": false,
+      "mentionable": true,
+      "icon": "i",
+      "unicode_emoji": "u"
+    }
+  ],
+  "emojis": [
+    {
+      "id": "e1",
+      "name": "emoji",
+      "roles": ["r1"],
+      "require_colons": true,
+      "managed": false,
+      "animated": true,
+      "available": true
+    }
+  ],
+  "stickers": [
+    {
+      "id": "s1",
+      "name": "st",
+      "tags": "t",
+      "type": 2,
+      "format_type": 3,
+      "available": true,
+      "guild_id": "g1"
+    }
+  ],
+  "members": [
+    {
+      "user": { "id": "u1", "username": "a" },
+      "nick": "n",
+      "roles": ["r1"],
+      "joined_at": "2026-01-01T00:00:00.000000+00:00",
+      "deaf": false,
+      "mute": false,
+      "pending": true
+    }
+  ],
+  "description": "desc",
+  "splash": "s",
+  "discovery_splash": "d",
+  "features": ["COMMUNITY"],
+  "banner": "b",
+  "region": "us",
+  "afk_channel_id": "c1",
+  "afk_timeout": 300,
+  "system_channel_id": "c1",
+  "system_channel_flags": 1,
+  "rules_channel_id": "c2",
+  "public_updates_channel_id": "c3",
+  "preferred_locale": "en-US",
+  "verification_level": 2,
+  "default_message_notifications": 1,
+  "explicit_content_filter": 2,
+  "mfa_level": 1,
+  "premium_tier": 2,
+  "premium_subscription_count": 5,
+  "nsfw_level": 1,
+  "vanity_url_code": "vanity",
+  "widget_enabled": true,
+  "widget_channel_id": "c1",
+  "max_members": 100,
+  "max_presences": 50,
+  "max_video_channel_users": 25,
+  "approximate_member_count": 90,
+  "approximate_presence_count": 30,
+  "premium_progress_bar_enabled": true,
+  "safety_alerts_channel_id": "c4",
+  "threads": [
+    {
+      "id": "t1",
+      "type": 11,
+      "guild_id": "g1",
+      "name": "thread",
+      "thread_metadata": {
+        "archived": true,
+        "auto_archive_duration": 60,
+        "locked": true,
+        "invitable": false,
+        "create_timestamp": "2026-01-01T00:00:00.000000+00:00"
+      },
+      "message_count": 2,
+      "member_count": 3,
+      "total_message_sent": 4,
+      "applied_tags": ["tag"]
+    }
+  ],
+  "presences": [
+    {
+      "user": { "id": "u1", "username": "a" },
+      "guild_id": "g1",
+      "status": "online",
+      "activities": []
+    }
+  ],
+  "guild_scheduled_events": [
+    {
+      "id": "se1",
+      "guild_id": "g1",
+      "name": "Event",
+      "scheduled_start_time": "2026-01-01T00:00:00.000000+00:00",
+      "privacy_level": 2,
+      "status": 1,
+      "entity_type": 3,
+      "entity_metadata": { "location": "here" },
+      "creator": { "id": "u1", "username": "a" },
+      "user_count": 5
+    }
+  ],
+  "stage_instances": [
+    {
+      "id": "si1",
+      "guild_id": "g1",
+      "channel_id": "c1",
+      "topic": "Stage",
+      "privacy_level": 2,
+      "discoverable_disabled": false
+    }
+  ],
+  "welcome_screen": {
+    "description": "welcome",
+    "welcome_channels": [
+      { "channel_id": "c1", "description": "say hi", "emoji_name": "👋" }
+    ]
+  }
+}

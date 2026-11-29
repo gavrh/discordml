@@ -7,10 +7,15 @@ on:
   pull_request:
     branches:
       - master
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -18,7 +23,8 @@ defaults:
 
 jobs:
   Build:
-    name: ${{ matrix.name }}
+    name: Build ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
     strategy:
       fail-fast: false
       matrix:
@@ -40,8 +46,22 @@ jobs:
       - run: opam exec -- dune build
       - run: opam exec -- dune build @install
 
+  Tests:
+    name: Tests
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+          dune-cache: true
+      - run: opam install --deps-only --with-test --yes .
+      - run: opam exec -- dune runtest
+
   Format:
     name: Format
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

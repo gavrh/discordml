@@ -1,0 +1,31 @@
+{
+  "type": 0,
+  "code": "abc",
+  "guild": {
+    "id": "g",
+    "name": "G",
+    "features": ["A"],
+    "verification_level": 1,
+    "nsfw_level": 0,
+    "premium_subscription_count": 2
+  },
+  "channel": { "id": "c", "type": 0, "name": "gen" },
+  "inviter": { "id": "u", "username": "a" },
+  "target_type": 1,
+  "target_user": { "id": "u2", "username": "b" },
+  "approximate_presence_count": 10,
+  "approximate_member_count": 20,
+  "expires_at": "2026-01-02T00:00:00.000000+00:00",
+  "stage_instance": {
+    "members": [{ "user": { "id": "u", "username": "a" } }],
+    "participant_count": 3,
+    "speaker_count": 1,
+    "topic": "topic"
+  },
+  "guild_scheduled_event": {
+    "id": "se",
+    "guild_id": "g",
+    "name": "E",
+    "scheduled_start_time": "2026-01-01T00:00:00.000000+00:00"
+  }
+}
