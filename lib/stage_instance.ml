@@ -20,6 +20,28 @@ module type Stage_instance = sig
   val equal : t -> t -> bool
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
+
+  val create :
+    Rest.t ->
+    channel_id:string ->
+    topic:string ->
+    ?privacy_level:int ->
+    ?send_start_notification:bool ->
+    ?guild_scheduled_event_id:string ->
+    unit ->
+    t
+
+  val fetch : Rest.t -> channel_id:string -> t
+
+  val edit :
+    Rest.t ->
+    channel_id:string ->
+    ?topic:string ->
+    ?privacy_level:int ->
+    unit ->
+    t
+
+  val delete : Rest.t -> channel_id:string -> unit
 end
 
 include (
@@ -68,5 +90,68 @@ include (
       with
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
+
+    let decode (path : string) (resp : string) : t =
+      match of_yojson (Yojson.Safe.from_string resp) with
+      | Ok instance -> instance
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
+      Option.map (fun v -> (name, f v)) value
+
+    let create (rest : Rest.t) ~(channel_id : string) ~(topic : string)
+        ?privacy_level ?send_start_notification ?guild_scheduled_event_id () : t
+        =
+      let path = "/stage-instances" in
+      let body =
+        `Assoc
+          (("channel_id", `String channel_id)
+          :: ("topic", `String topic)
+          :: List.filter_map
+               (fun x -> x)
+               [
+                 opt "privacy_level" privacy_level (fun v -> `Int v);
+                 opt "send_start_notification" send_start_notification (fun v ->
+                     `Bool v);
+                 opt "guild_scheduled_event_id" guild_scheduled_event_id
+                   (fun v -> `String v);
+               ])
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let fetch (rest : Rest.t) ~(channel_id : string) : t =
+      let path = "/stage-instances/" ^ channel_id in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let edit (rest : Rest.t) ~(channel_id : string) ?topic ?privacy_level () : t
+        =
+      let path = "/stage-instances/" ^ channel_id in
+      let body =
+        `Assoc
+          (List.filter_map
+             (fun x -> x)
+             [
+               opt "topic" topic (fun v -> `String v);
+               opt "privacy_level" privacy_level (fun v -> `Int v);
+             ])
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let delete (rest : Rest.t) ~(channel_id : string) : unit =
+      let path = "/stage-instances/" ^ channel_id in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
   end :
     Stage_instance)

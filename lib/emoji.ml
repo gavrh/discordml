@@ -14,6 +14,7 @@ module type Emoji = sig
   val equal : t -> t -> bool
   val show : t -> string
   val list : Rest.t -> guild_id:string -> t list
+  val fetch : Rest.t -> guild_id:string -> emoji_id:string -> t
 
   val create :
     Rest.t ->
@@ -121,6 +122,13 @@ include (
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
+
+    let fetch (rest : Rest.t) ~(guild_id : string) ~(emoji_id : string) : t =
+      let path = "/guilds/" ^ guild_id ^ "/emojis/" ^ emoji_id in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode path resp
 
     let create (rest : Rest.t) ~(guild_id : string) ~(name : string)
         ~(image : string) ?roles () : t =

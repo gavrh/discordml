@@ -1,5 +1,31 @@
 module type Guild = sig
   type t
+  type verification_choice = { choice_label : string; choice_value : string }
+
+  type verification_field = {
+    field_type : int;
+    label : string;
+    required : bool;
+    placeholder : string option;
+    choices : verification_choice list;
+  }
+
+  type member_verification = {
+    verification_enabled : bool;
+    verification_description : string option;
+    verification_form_fields : verification_field list;
+    verification_version : string option;
+  }
+
+  type vanity = { vanity_code : string option; vanity_uses : int }
+
+  type voice_region = {
+    region_id : string;
+    region_name : string;
+    region_optimal : bool;
+    region_deprecated : bool;
+    region_custom : bool;
+  }
 
   val id : t -> string
   val name : t -> string
@@ -53,6 +79,50 @@ module type Guild = sig
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val merge : t -> Yojson.Safe.t -> (t, string) result
   val fetch : Rest.t -> string -> t
+
+  val invites :
+    Rest.t ->
+    guild_id:string ->
+    ?with_counts:bool ->
+    ?with_expiration:bool ->
+    ?guild_scheduled_event_id:string ->
+    unit ->
+    Invite.t list
+
+  val fetch_member_verification :
+    Rest.t -> guild_id:string -> member_verification
+
+  val edit_member_verification :
+    Rest.t ->
+    guild_id:string ->
+    enabled:bool ->
+    ?description:string ->
+    ?form_fields:verification_field list ->
+    unit ->
+    member_verification
+
+  val fetch_vanity_url : Rest.t -> guild_id:string -> vanity
+  val voice_regions : Rest.t -> guild_id:string -> voice_region list
+  val member_verification_enabled : member_verification -> bool
+  val member_verification_description : member_verification -> string option
+
+  val member_verification_form_fields :
+    member_verification -> verification_field list
+
+  val member_verification_version : member_verification -> string option
+  val vanity_code : vanity -> string option
+  val vanity_uses : vanity -> int
+  val region_id : voice_region -> string
+  val region_name : voice_region -> string
+  val region_optimal : voice_region -> bool
+  val region_deprecated : voice_region -> bool
+  val region_custom : voice_region -> bool
+
+  val member_verification_of_yojson :
+    Yojson.Safe.t -> (member_verification, string) result
+
+  val vanity_of_yojson : Yojson.Safe.t -> (vanity, string) result
+  val voice_region_of_yojson : Yojson.Safe.t -> (voice_region, string) result
   val pp : Format.formatter -> t -> unit
   val show : t -> string
 end
@@ -109,6 +179,38 @@ include (
     }
     [@@deriving show, eq]
 
+    type verification_choice = { choice_label : string; choice_value : string }
+    [@@deriving show, eq]
+
+    type verification_field = {
+      field_type : int;
+      label : string;
+      required : bool;
+      placeholder : string option;
+      choices : verification_choice list;
+    }
+    [@@deriving show, eq]
+
+    type member_verification = {
+      verification_enabled : bool;
+      verification_description : string option;
+      verification_form_fields : verification_field list;
+      verification_version : string option;
+    }
+    [@@deriving show, eq]
+
+    type vanity = { vanity_code : string option; vanity_uses : int }
+    [@@deriving show, eq]
+
+    type voice_region = {
+      region_id : string;
+      region_name : string;
+      region_optimal : bool;
+      region_deprecated : bool;
+      region_custom : bool;
+    }
+    [@@deriving show, eq]
+
     let id (g : t) = g.id
     let name (g : t) = g.name
     let icon (g : t) = g.icon
@@ -160,6 +262,138 @@ include (
     let scheduled_events (g : t) = g.scheduled_events
     let stage_instances (g : t) = g.stage_instances
     let welcome_screen (g : t) = g.welcome_screen
+
+    let member_verification_enabled (v : member_verification) : bool =
+      v.verification_enabled
+
+    let member_verification_description (v : member_verification) :
+        string option =
+      v.verification_description
+
+    let member_verification_form_fields (v : member_verification) :
+        verification_field list =
+      v.verification_form_fields
+
+    let member_verification_version (v : member_verification) : string option =
+      v.verification_version
+
+    let vanity_code (v : vanity) : string option = v.vanity_code
+    let vanity_uses (v : vanity) : int = v.vanity_uses
+    let region_id (r : voice_region) : string = r.region_id
+    let region_name (r : voice_region) : string = r.region_name
+    let region_optimal (r : voice_region) : bool = r.region_optimal
+    let region_deprecated (r : voice_region) : bool = r.region_deprecated
+    let region_custom (r : voice_region) : bool = r.region_custom
+
+    let choice_of_yojson (json : Yojson.Safe.t) :
+        (verification_choice, string) result =
+      let open Yojson.Safe.Util in
+      try
+        Ok
+          {
+            choice_label = json |> member "label" |> to_string;
+            choice_value = json |> member "value" |> to_string;
+          }
+      with
+      | Type_error (msg, _) -> Error msg
+      | Undefined (msg, _) -> Error msg
+
+    let field_of_yojson (json : Yojson.Safe.t) :
+        (verification_field, string) result =
+      let open Yojson.Safe.Util in
+      try
+        let choices =
+          match json |> member "choices" with
+          | `List values ->
+              List.map
+                (fun value ->
+                  match choice_of_yojson value with
+                  | Ok choice -> choice
+                  | Error msg -> raise (Failure msg))
+                values
+          | _ -> []
+        in
+        Ok
+          {
+            field_type =
+              json |> member "field_type" |> to_int_option
+              |> Option.value ~default:0;
+            label = json |> member "label" |> to_string;
+            required =
+              json |> member "required" |> to_bool_option
+              |> Option.value ~default:false;
+            placeholder = json |> member "placeholder" |> to_string_option;
+            choices;
+          }
+      with
+      | Type_error (msg, _) -> Error msg
+      | Undefined (msg, _) -> Error msg
+      | Failure msg -> Error msg
+
+    let member_verification_of_yojson (json : Yojson.Safe.t) :
+        (member_verification, string) result =
+      let open Yojson.Safe.Util in
+      try
+        let form_fields =
+          match json |> member "form_fields" with
+          | `List values ->
+              List.map
+                (fun value ->
+                  match field_of_yojson value with
+                  | Ok field -> field
+                  | Error msg -> raise (Failure msg))
+                values
+          | _ -> []
+        in
+        Ok
+          {
+            verification_enabled =
+              json |> member "enabled" |> to_bool_option
+              |> Option.value ~default:false;
+            verification_description =
+              json |> member "description" |> to_string_option;
+            verification_form_fields = form_fields;
+            verification_version = json |> member "version" |> to_string_option;
+          }
+      with
+      | Type_error (msg, _) -> Error msg
+      | Undefined (msg, _) -> Error msg
+      | Failure msg -> Error msg
+
+    let vanity_of_yojson (json : Yojson.Safe.t) : (vanity, string) result =
+      let open Yojson.Safe.Util in
+      try
+        Ok
+          {
+            vanity_code = json |> member "code" |> to_string_option;
+            vanity_uses =
+              json |> member "uses" |> to_int_option |> Option.value ~default:0;
+          }
+      with
+      | Type_error (msg, _) -> Error msg
+      | Undefined (msg, _) -> Error msg
+
+    let voice_region_of_yojson (json : Yojson.Safe.t) :
+        (voice_region, string) result =
+      let open Yojson.Safe.Util in
+      try
+        Ok
+          {
+            region_id = json |> member "id" |> to_string;
+            region_name = json |> member "name" |> to_string;
+            region_optimal =
+              json |> member "optimal" |> to_bool_option
+              |> Option.value ~default:false;
+            region_deprecated =
+              json |> member "deprecated" |> to_bool_option
+              |> Option.value ~default:false;
+            region_custom =
+              json |> member "custom" |> to_bool_option
+              |> Option.value ~default:false;
+          }
+      with
+      | Type_error (msg, _) -> Error msg
+      | Undefined (msg, _) -> Error msg
 
     let create (i : string) : t =
       {
@@ -461,5 +695,113 @@ include (
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
+
+    let decode_list (path : string) (resp : string)
+        (f : Yojson.Safe.t -> ('a, string) result) : 'a list =
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match f json with
+          | Ok value -> value
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
+      Option.map (fun v -> (name, f v)) value
+
+    let invites (rest : Rest.t) ~(guild_id : string) ?with_counts
+        ?with_expiration ?guild_scheduled_event_id () : Invite.t list =
+      let params =
+        (match with_counts with
+          | Some value -> [ ("with_counts", P_query.bool value) ]
+          | None -> [])
+        @ (match with_expiration with
+          | Some value -> [ ("with_expiration", P_query.bool value) ]
+          | None -> [])
+        @
+        match guild_scheduled_event_id with
+        | Some value -> [ ("guild_scheduled_event_id", value) ]
+        | None -> []
+      in
+      let path = P_query.path ("/guilds/" ^ guild_id ^ "/invites") params in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_list path resp Invite.of_yojson
+
+    let fetch_member_verification (rest : Rest.t) ~(guild_id : string) :
+        member_verification =
+      let path = "/guilds/" ^ guild_id ^ "/member-verification" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      match member_verification_of_yojson (Yojson.Safe.from_string resp) with
+      | Ok verification -> verification
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let choice_json (choice : verification_choice) : Yojson.Safe.t =
+      `Assoc
+        [
+          ("label", `String choice.choice_label);
+          ("value", `String choice.choice_value);
+        ]
+
+    let field_json (field : verification_field) : Yojson.Safe.t =
+      `Assoc
+        (("field_type", `Int field.field_type)
+        :: ("label", `String field.label)
+        :: ("required", `Bool field.required)
+        :: List.filter_map
+             (fun x -> x)
+             [
+               opt "placeholder" field.placeholder (fun v -> `String v);
+               Option.map
+                 (fun choices ->
+                   ("choices", `List (List.map choice_json choices)))
+                 (match field.choices with
+                 | [] -> None
+                 | choices -> Some choices);
+             ])
+
+    let edit_member_verification (rest : Rest.t) ~(guild_id : string)
+        ~(enabled : bool) ?description
+        ?(form_fields : verification_field list option) () : member_verification
+        =
+      let path = "/guilds/" ^ guild_id ^ "/member-verification" in
+      let body =
+        `Assoc
+          (("enabled", `Bool enabled)
+          :: List.filter_map
+               (fun x -> x)
+               [
+                 opt "description" description (fun v -> `String v);
+                 Option.map
+                   (fun fields ->
+                     ("form_fields", `List (List.map field_json fields)))
+                   form_fields;
+               ])
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
+      match member_verification_of_yojson (Yojson.Safe.from_string resp) with
+      | Ok verification -> verification
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let fetch_vanity_url (rest : Rest.t) ~(guild_id : string) : vanity =
+      let path = "/guilds/" ^ guild_id ^ "/vanity-url" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      match vanity_of_yojson (Yojson.Safe.from_string resp) with
+      | Ok vanity -> vanity
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let voice_regions (rest : Rest.t) ~(guild_id : string) : voice_region list =
+      let path = "/guilds/" ^ guild_id ^ "/regions" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_list path resp voice_region_of_yojson
   end :
     Guild)

@@ -46,6 +46,39 @@ module type Auto_moderation = sig
   val show : t -> string
   val action_of_yojson : Yojson.Safe.t -> (action, string) result
   val of_yojson : Yojson.Safe.t -> (t, string) result
+  val list : Rest.t -> guild_id:string -> t list
+  val fetch : Rest.t -> guild_id:string -> rule_id:string -> t
+
+  val create :
+    Rest.t ->
+    guild_id:string ->
+    name:string ->
+    event_type:int ->
+    trigger_type:int ->
+    trigger_metadata:trigger_metadata ->
+    actions:action list ->
+    ?enabled:bool ->
+    ?exempt_roles:string list ->
+    ?exempt_channels:string list ->
+    unit ->
+    t
+
+  val edit :
+    Rest.t ->
+    guild_id:string ->
+    rule_id:string ->
+    ?name:string ->
+    ?event_type:int ->
+    ?trigger_type:int ->
+    ?trigger_metadata:trigger_metadata ->
+    ?actions:action list ->
+    ?enabled:bool ->
+    ?exempt_roles:string list ->
+    ?exempt_channels:string list ->
+    unit ->
+    t
+
+  val delete : Rest.t -> guild_id:string -> rule_id:string -> unit
 end
 
 include (
@@ -188,5 +221,138 @@ include (
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
+
+    let decode (path : string) (resp : string) : t =
+      match of_yojson (Yojson.Safe.from_string resp) with
+      | Ok rule -> rule
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let decode_list (path : string) (resp : string) : t list =
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match of_yojson json with
+          | Ok rule -> rule
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
+      Option.map (fun v -> (name, f v)) value
+
+    let strings (values : string list) : Yojson.Safe.t =
+      `List (List.map (fun value -> `String value) values)
+
+    let ints (values : int list) : Yojson.Safe.t =
+      `List (List.map (fun value -> `Int value) values)
+
+    let trigger_metadata_json (metadata : trigger_metadata) : Yojson.Safe.t =
+      `Assoc
+        (List.filter_map
+           (fun x -> x)
+           [
+             Some ("keyword_filter", strings metadata.keyword_filter);
+             Some ("regex_patterns", strings metadata.regex_patterns);
+             Some ("presets", ints metadata.presets);
+             Some ("allow_list", strings metadata.allow_list);
+             opt "mention_total_limit" metadata.mention_total_limit (fun v ->
+                 `Int v);
+             Some
+               ( "mention_raid_protection_enabled",
+                 `Bool metadata.mention_raid_protection_enabled );
+           ])
+
+    let action_json (action : action) : Yojson.Safe.t =
+      let metadata =
+        match action.metadata with
+        | Some metadata ->
+            [
+              ( "metadata",
+                `Assoc
+                  (List.filter_map
+                     (fun x -> x)
+                     [
+                       opt "channel_id" metadata.channel_id (fun v -> `String v);
+                       opt "duration_seconds" metadata.duration_seconds
+                         (fun v -> `Int v);
+                       opt "custom_message" metadata.custom_message (fun v ->
+                           `String v);
+                     ]) );
+            ]
+        | None -> []
+      in
+      `Assoc (("type", `Int action.type_) :: metadata)
+
+    let list (rest : Rest.t) ~(guild_id : string) : t list =
+      let path = "/guilds/" ^ guild_id ^ "/auto-moderation/rules" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_list path resp
+
+    let fetch (rest : Rest.t) ~(guild_id : string) ~(rule_id : string) : t =
+      let path = "/guilds/" ^ guild_id ^ "/auto-moderation/rules/" ^ rule_id in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let rule_fields ~(name : string option) ~(event_type : int option)
+        ~(trigger_type : int option)
+        ~(trigger_metadata : trigger_metadata option)
+        ~(actions : action list option) ~(enabled : bool option)
+        ~(exempt_roles : string list option)
+        ~(exempt_channels : string list option) : (string * Yojson.Safe.t) list
+        =
+      List.filter_map
+        (fun x -> x)
+        [
+          opt "name" name (fun v -> `String v);
+          opt "event_type" event_type (fun v -> `Int v);
+          opt "trigger_type" trigger_type (fun v -> `Int v);
+          opt "trigger_metadata" trigger_metadata trigger_metadata_json;
+          opt "actions" actions (fun values ->
+              `List (List.map action_json values));
+          opt "enabled" enabled (fun v -> `Bool v);
+          opt "exempt_roles" exempt_roles (fun v -> strings v);
+          opt "exempt_channels" exempt_channels (fun v -> strings v);
+        ]
+
+    let create (rest : Rest.t) ~(guild_id : string) ~(name : string)
+        ~(event_type : int) ~(trigger_type : int)
+        ~(trigger_metadata : trigger_metadata) ~(actions : action list) ?enabled
+        ?exempt_roles ?exempt_channels () : t =
+      let path = "/guilds/" ^ guild_id ^ "/auto-moderation/rules" in
+      let body =
+        `Assoc
+          (rule_fields ~name:(Some name) ~event_type:(Some event_type)
+             ~trigger_type:(Some trigger_type)
+             ~trigger_metadata:(Some trigger_metadata) ~actions:(Some actions)
+             ~enabled ~exempt_roles ~exempt_channels)
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let edit (rest : Rest.t) ~(guild_id : string) ~(rule_id : string) ?name
+        ?event_type ?trigger_type ?trigger_metadata ?actions ?enabled
+        ?exempt_roles ?exempt_channels () : t =
+      let path = "/guilds/" ^ guild_id ^ "/auto-moderation/rules/" ^ rule_id in
+      let body =
+        `Assoc
+          (rule_fields ~name ~event_type ~trigger_type ~trigger_metadata
+             ~actions ~enabled ~exempt_roles ~exempt_channels)
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let delete (rest : Rest.t) ~(guild_id : string) ~(rule_id : string) : unit =
+      let path = "/guilds/" ^ guild_id ^ "/auto-moderation/rules/" ^ rule_id in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
   end :
     Auto_moderation)

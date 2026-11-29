@@ -35,6 +35,17 @@ module type Guild_onboarding = sig
   val equal : t -> t -> bool
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
+  val fetch : Rest.t -> guild_id:string -> t
+
+  val edit :
+    Rest.t ->
+    guild_id:string ->
+    ?prompts:prompt list ->
+    ?default_channel_ids:string list ->
+    ?enabled:bool ->
+    ?mode:int ->
+    unit ->
+    t
 end
 
 include (
@@ -151,5 +162,84 @@ include (
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
+
+    let decode (path : string) (resp : string) : t =
+      match of_yojson (Yojson.Safe.from_string resp) with
+      | Ok onboarding -> onboarding
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
+      Option.map (fun v -> (name, f v)) value
+
+    let strings (values : string list) : Yojson.Safe.t =
+      `List (List.map (fun value -> `String value) values)
+
+    let emoji_json (emoji : Emoji.t) : Yojson.Safe.t =
+      `Assoc
+        (List.filter_map
+           (fun x -> x)
+           [
+             opt "id" (Emoji.id emoji) (fun v -> `String v);
+             opt "name" (Emoji.name emoji) (fun v -> `String v);
+             Some ("animated", `Bool (Emoji.animated emoji));
+           ])
+
+    let option_json (option : prompt_option) : Yojson.Safe.t =
+      `Assoc
+        (List.filter_map
+           (fun x -> x)
+           [
+             Some ("id", `String option.id);
+             Some ("channel_ids", strings option.channel_ids);
+             Some ("role_ids", strings option.role_ids);
+             Option.map (fun emoji -> ("emoji", emoji_json emoji)) option.emoji;
+             Some ("title", `String option.title);
+             opt "description" option.description (fun v -> `String v);
+           ])
+
+    let prompt_json (prompt : prompt) : Yojson.Safe.t =
+      `Assoc
+        [
+          ("id", `String prompt.id);
+          ("type", `Int prompt.type_);
+          ("options", `List (List.map option_json prompt.options));
+          ("title", `String prompt.title);
+          ("single_select", `Bool prompt.single_select);
+          ("required", `Bool prompt.required);
+          ("in_onboarding", `Bool prompt.in_onboarding);
+        ]
+
+    let fetch (rest : Rest.t) ~(guild_id : string) : t =
+      let path = "/guilds/" ^ guild_id ^ "/onboarding" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let edit (rest : Rest.t) ~(guild_id : string)
+        ?(prompts : prompt list option)
+        ?(default_channel_ids : string list option) ?enabled ?mode () : t =
+      let path = "/guilds/" ^ guild_id ^ "/onboarding" in
+      let body =
+        `Assoc
+          (List.filter_map
+             (fun x -> x)
+             [
+               Option.map
+                 (fun prompts ->
+                   ("prompts", `List (List.map prompt_json prompts)))
+                 prompts;
+               Option.map
+                 (fun ids -> ("default_channel_ids", strings ids))
+                 default_channel_ids;
+               opt "enabled" enabled (fun v -> `Bool v);
+               opt "mode" mode (fun v -> `Int v);
+             ])
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Put path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
+      decode path resp
   end :
     Guild_onboarding)
