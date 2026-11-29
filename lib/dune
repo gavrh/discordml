@@ -43,10 +43,12 @@
   rest
   role
   role_subscription_data
+  sku
   soundboard_sound
   stage_instance
   sticker
   subscription
+  team
   thread_member
   typing
   user
