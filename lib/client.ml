@@ -3229,7 +3229,8 @@ include (
                 f c interaction data)
         | None -> []
       in
-      resolve_collectors c interaction;
+      run_handler "INTERACTION_CREATE" (fun () ->
+          resolve_collectors c interaction);
       run_handler_actions ~event:"INTERACTION_CREATE" (actions @ routed_actions)
 
     let ensure_interaction_dispatch (c : t) : unit =
