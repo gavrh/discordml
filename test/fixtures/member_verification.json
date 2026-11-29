@@ -1,0 +1,23 @@
+{
+  "enabled": true,
+  "description": "Read the rules",
+  "form_fields": [
+    {
+      "field_type": 1,
+      "label": "Rules",
+      "required": true,
+      "placeholder": "Agree",
+      "choices": [
+        {
+          "label": "I agree",
+          "value": "agree"
+        }
+      ]
+    },
+    {
+      "field_type": 2,
+      "label": "Notes"
+    }
+  ],
+  "version": "v1"
+}

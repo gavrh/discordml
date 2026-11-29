@@ -50,6 +50,8 @@ module type Integration = sig
   val equal : t -> t -> bool
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
+  val list : Rest.t -> guild_id:string -> t list
+  val delete : Rest.t -> guild_id:string -> integration_id:string -> unit
 end
 
 include (
@@ -188,5 +190,27 @@ include (
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
+
+    let decode_list (path : string) (resp : string) : t list =
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match of_yojson json with
+          | Ok integration -> integration
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let list (rest : Rest.t) ~(guild_id : string) : t list =
+      let path = "/guilds/" ^ guild_id ^ "/integrations" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_list path resp
+
+    let delete (rest : Rest.t) ~(guild_id : string) ~(integration_id : string) :
+        unit =
+      let path = "/guilds/" ^ guild_id ^ "/integrations/" ^ integration_id in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
   end :
     Integration)

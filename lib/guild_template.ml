@@ -27,6 +27,24 @@ module type Guild_template = sig
   val pp : Format.formatter -> t -> unit
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
+  val list : Rest.t -> guild_id:string -> t list
+  val fetch : Rest.t -> string -> t
+
+  val create :
+    Rest.t -> guild_id:string -> name:string -> ?description:string -> unit -> t
+
+  val sync : Rest.t -> guild_id:string -> code:string -> t
+
+  val edit :
+    Rest.t ->
+    guild_id:string ->
+    code:string ->
+    ?name:string ->
+    ?description:string ->
+    unit ->
+    t
+
+  val delete : Rest.t -> guild_id:string -> code:string -> t
 end
 
 include (
@@ -95,5 +113,83 @@ include (
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
       | Failure msg -> Error msg
+
+    let decode (path : string) (resp : string) : t =
+      match of_yojson (Yojson.Safe.from_string resp) with
+      | Ok template -> template
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let decode_list (path : string) (resp : string) : t list =
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match of_yojson json with
+          | Ok template -> template
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let list (rest : Rest.t) ~(guild_id : string) : t list =
+      let path = "/guilds/" ^ guild_id ^ "/templates" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_list path resp
+
+    let fetch (rest : Rest.t) (code : string) : t =
+      let path = "/guilds/templates/" ^ code in
+      let status, resp = Rest.request rest Rest.Get path in
+      if status < 200 || status >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path status resp);
+      decode path resp
+
+    let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
+      Option.map (fun v -> (name, f v)) value
+
+    let create (rest : Rest.t) ~(guild_id : string) ~(name : string)
+        ?description () : t =
+      let path = "/guilds/" ^ guild_id ^ "/templates" in
+      let body =
+        `Assoc
+          (("name", `String name)
+          :: List.filter_map
+               (fun x -> x)
+               [ opt "description" description (fun v -> `String v) ])
+        |> Yojson.Safe.to_string
+      in
+      let status, resp = Rest.request rest ~body Rest.Post path in
+      if status < 200 || status >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path status resp);
+      decode path resp
+
+    let sync (rest : Rest.t) ~(guild_id : string) ~(code : string) : t =
+      let path = "/guilds/" ^ guild_id ^ "/templates/" ^ code in
+      let status, resp = Rest.request rest Rest.Put path in
+      if status < 200 || status >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path status resp);
+      decode path resp
+
+    let edit (rest : Rest.t) ~(guild_id : string) ~(code : string) ?name
+        ?description () : t =
+      let path = "/guilds/" ^ guild_id ^ "/templates/" ^ code in
+      let body =
+        `Assoc
+          (List.filter_map
+             (fun x -> x)
+             [
+               opt "name" name (fun v -> `String v);
+               opt "description" description (fun v -> `String v);
+             ])
+        |> Yojson.Safe.to_string
+      in
+      let status, resp = Rest.request rest ~body Rest.Patch path in
+      if status < 200 || status >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path status resp);
+      decode path resp
+
+    let delete (rest : Rest.t) ~(guild_id : string) ~(code : string) : t =
+      let path = "/guilds/" ^ guild_id ^ "/templates/" ^ code in
+      let status, resp = Rest.request rest Rest.Delete path in
+      if status < 200 || status >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path status resp);
+      decode path resp
   end :
     Guild_template)

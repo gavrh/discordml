@@ -22,6 +22,32 @@ module type Soundboard_sound = sig
   val equal : t -> t -> bool
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
+  val list : Rest.t -> guild_id:string -> t list
+  val fetch : Rest.t -> guild_id:string -> sound_id:string -> t
+
+  val create :
+    Rest.t ->
+    guild_id:string ->
+    name:string ->
+    sound:string ->
+    ?volume:float ->
+    ?emoji_id:string ->
+    ?emoji_name:string ->
+    unit ->
+    t
+
+  val edit :
+    Rest.t ->
+    guild_id:string ->
+    sound_id:string ->
+    ?name:string ->
+    ?volume:float ->
+    ?emoji_id:string ->
+    ?emoji_name:string ->
+    unit ->
+    t
+
+  val delete : Rest.t -> guild_id:string -> sound_id:string -> unit
 end
 
 include (
@@ -68,5 +94,84 @@ include (
       with
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
+
+    let decode (path : string) (resp : string) : t =
+      match of_yojson (Yojson.Safe.from_string resp) with
+      | Ok sound -> sound
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let decode_list (path : string) (resp : string) : t list =
+      let json = Yojson.Safe.from_string resp in
+      Yojson.Safe.Util.member "items" json
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match of_yojson json with
+          | Ok sound -> sound
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
+      Option.map (fun v -> (name, f v)) value
+
+    let list (rest : Rest.t) ~(guild_id : string) : t list =
+      let path = "/guilds/" ^ guild_id ^ "/soundboard-sounds" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_list path resp
+
+    let fetch (rest : Rest.t) ~(guild_id : string) ~(sound_id : string) : t =
+      let path = "/guilds/" ^ guild_id ^ "/soundboard-sounds/" ^ sound_id in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let create (rest : Rest.t) ~(guild_id : string) ~(name : string)
+        ~(sound : string) ?volume ?emoji_id ?emoji_name () : t =
+      let path = "/guilds/" ^ guild_id ^ "/soundboard-sounds" in
+      let body =
+        `Assoc
+          (("name", `String name)
+          :: ("sound", `String sound)
+          :: List.filter_map
+               (fun x -> x)
+               [
+                 opt "volume" volume (fun v -> `Float v);
+                 opt "emoji_id" emoji_id (fun v -> `String v);
+                 opt "emoji_name" emoji_name (fun v -> `String v);
+               ])
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Post path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let edit (rest : Rest.t) ~(guild_id : string) ~(sound_id : string) ?name
+        ?volume ?emoji_id ?emoji_name () : t =
+      let path = "/guilds/" ^ guild_id ^ "/soundboard-sounds/" ^ sound_id in
+      let body =
+        `Assoc
+          (List.filter_map
+             (fun x -> x)
+             [
+               opt "name" name (fun v -> `String v);
+               opt "volume" volume (fun v -> `Float v);
+               opt "emoji_id" emoji_id (fun v -> `String v);
+               opt "emoji_name" emoji_name (fun v -> `String v);
+             ])
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Patch path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let delete (rest : Rest.t) ~(guild_id : string) ~(sound_id : string) : unit
+        =
+      let path = "/guilds/" ^ guild_id ^ "/soundboard-sounds/" ^ sound_id in
+      let code, resp = Rest.request rest Rest.Delete path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
   end :
     Soundboard_sound)

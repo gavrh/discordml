@@ -1180,6 +1180,78 @@ let test_widget () =
     (List.nth (Widget.members widget) 1).Widget.activity;
   check_int "widget presence_count" (Widget.presence_count widget) 2
 
+let test_widget_settings () =
+  let settings =
+    json {|{"enabled":true,"channel_id":"c"}|}
+    |> Widget.settings_of_yojson |> ok "widget settings"
+  in
+  check_bool "settings enabled" (Widget.settings_enabled settings) true;
+  check_string_opt "settings channel"
+    (Widget.settings_channel_id settings)
+    (Some "c");
+  let default_settings =
+    json {|{}|} |> Widget.settings_of_yojson |> ok "default widget settings"
+  in
+  check_bool "default settings enabled"
+    (Widget.settings_enabled default_settings)
+    false;
+  check_none "default settings channel"
+    (Widget.settings_channel_id default_settings)
+
+let test_member_verification () =
+  let verification =
+    load "member_verification.json"
+    |> Guild.member_verification_of_yojson |> ok "member verification"
+  in
+  check_bool "verification enabled"
+    (Guild.member_verification_enabled verification)
+    true;
+  check_string_opt "verification description"
+    (Guild.member_verification_description verification)
+    (Some "Read the rules");
+  check_string_opt "verification version"
+    (Guild.member_verification_version verification)
+    (Some "v1");
+  let fields = Guild.member_verification_form_fields verification in
+  check_int "verification fields" (List.length fields) 2;
+  let field = List.hd fields in
+  check_int "verification field type" field.Guild.field_type 1;
+  check_bool "verification field required" field.Guild.required true;
+  check_string_opt "verification field placeholder" field.Guild.placeholder
+    (Some "Agree");
+  let choice = List.hd field.Guild.choices in
+  check_string "verification choice label" choice.Guild.choice_label "I agree";
+  check_string "verification choice value" choice.Guild.choice_value "agree";
+  let second = List.nth fields 1 in
+  check_int "verification second choices" (List.length second.Guild.choices) 0;
+  is_error "verification field without label"
+    (Guild.member_verification_of_yojson
+       (json {|{"enabled":true,"form_fields":[{"field_type":1}]}|}))
+  |> ignore
+
+let test_guild_vanity_and_regions () =
+  let vanity =
+    json {|{"code":"vanity","uses":4}|} |> Guild.vanity_of_yojson |> ok "vanity"
+  in
+  check_string_opt "vanity code" (Guild.vanity_code vanity) (Some "vanity");
+  check_int "vanity uses" (Guild.vanity_uses vanity) 4;
+  let no_vanity =
+    json {|{"code":null}|} |> Guild.vanity_of_yojson |> ok "no vanity"
+  in
+  check_none "no vanity code" (Guild.vanity_code no_vanity);
+  check_int "no vanity uses" (Guild.vanity_uses no_vanity) 0;
+  let region =
+    json
+      {|{"id":"r","name":"R","optimal":true,"deprecated":false,"custom":true}|}
+    |> Guild.voice_region_of_yojson |> ok "region"
+  in
+  check_string "region id" (Guild.region_id region) "r";
+  check_bool "region optimal" (Guild.region_optimal region) true;
+  check_bool "region custom" (Guild.region_custom region) true;
+  is_error "region without id"
+    (Guild.voice_region_of_yojson (json {|{"name":"R"}|}))
+  |> ignore
+
 let test_welcome_and_ban () =
   let welcome =
     json
@@ -1342,6 +1414,9 @@ let () =
   test_guild_onboarding ();
   test_integration ();
   test_widget ();
+  test_widget_settings ();
+  test_member_verification ();
+  test_guild_vanity_and_regions ();
   test_welcome_and_ban ();
   test_thread_member ();
   test_small_models ();
