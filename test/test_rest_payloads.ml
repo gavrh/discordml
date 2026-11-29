@@ -64,6 +64,16 @@ let test_authorization_url_options () =
     (query_param special "redirect_uri")
     (Some "https://example.com/a?b=c&d=e")
 
+let test_widget_image_url () =
+  let url = Widget.image_url ~guild_id:"123" () in
+  check_string "widget image url" url
+    "https://discord.com/api/guilds/123/widget.png";
+  check_none "widget image style omitted" (query_param url "style");
+  let styled = Widget.image_url ~guild_id:"123" ~style:"banner2" () in
+  check_string_opt "widget image style"
+    (query_param styled "style")
+    (Some "banner2")
+
 let test_token_decoding () =
   let token =
     json
@@ -98,5 +108,6 @@ let test_token_decoding () =
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
+  test_widget_image_url ();
   test_token_decoding ();
   finish ()
