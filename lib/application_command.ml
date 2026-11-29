@@ -94,6 +94,53 @@ module type Application_command = sig
     val to_yojson : t -> Yojson.Safe.t
   end
 
+  module Permissions : sig
+    type permission_type = Role | User | Channel | Unknown of int
+
+    module Entry : sig
+      type t = { id : string; type_ : permission_type; permission : bool }
+
+      val id : t -> string
+      val type_ : t -> permission_type
+      val permission : t -> bool
+
+      val make :
+        id:string -> type_:permission_type -> permission:bool -> unit -> t
+
+      val pp : Format.formatter -> t -> unit
+      val equal : t -> t -> bool
+      val show : t -> string
+      val of_yojson : Yojson.Safe.t -> (t, string) result
+      val to_yojson : t -> Yojson.Safe.t
+    end
+
+    type t = {
+      id : string;
+      application_id : string;
+      guild_id : string;
+      permissions : Entry.t list;
+    }
+
+    val id : t -> string
+    val application_id : t -> string
+    val guild_id : t -> string
+    val permissions : t -> Entry.t list
+
+    val make :
+      id:string ->
+      application_id:string ->
+      guild_id:string ->
+      permissions:Entry.t list ->
+      unit ->
+      t
+
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val show : t -> string
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+    val to_yojson : t -> Yojson.Safe.t
+  end
+
   type t = {
     id : string;
     application_id : string;
@@ -183,6 +230,31 @@ module type Application_command = sig
 
   val bulk_overwrite :
     Rest.t -> application_id:string -> ?guild_id:string -> t list -> t list
+
+  val fetch_guild_permissions :
+    Rest.t -> application_id:string -> guild_id:string -> Permissions.t list
+
+  val set_guild_permissions :
+    Rest.t ->
+    application_id:string ->
+    guild_id:string ->
+    Permissions.t list ->
+    Permissions.t list
+
+  val fetch_permissions :
+    Rest.t ->
+    application_id:string ->
+    guild_id:string ->
+    command_id:string ->
+    Permissions.t
+
+  val set_permissions :
+    Rest.t ->
+    application_id:string ->
+    guild_id:string ->
+    command_id:string ->
+    Permissions.Entry.t list ->
+    Permissions.t
 end
 
 include (
@@ -195,6 +267,118 @@ include (
       | 2 -> User
       | 3 -> Message
       | n -> Unknown n
+
+    module Permissions = struct
+      type permission_type = Role | User | Channel | Unknown of int
+      [@@deriving show, eq]
+
+      module Entry = struct
+        type t = { id : string; type_ : permission_type; permission : bool }
+        [@@deriving show, eq]
+
+        let id (e : t) : string = e.id
+        let type_ (e : t) : permission_type = e.type_
+        let permission (e : t) : bool = e.permission
+
+        let make ~(id : string) ~(type_ : permission_type) ~(permission : bool)
+            () : t =
+          { id; type_; permission }
+
+        let permission_type_of_int = function
+          | 1 -> Role
+          | 2 -> User
+          | 3 -> Channel
+          | value -> Unknown value
+
+        let permission_type_to_int = function
+          | Role -> 1
+          | User -> 2
+          | Channel -> 3
+          | Unknown value -> value
+
+        let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+          let open Yojson.Safe.Util in
+          try
+            Ok
+              {
+                id = json |> member "id" |> to_string;
+                type_ =
+                  permission_type_of_int
+                    (json |> member "type" |> to_int_option
+                   |> Option.value ~default:0);
+                permission =
+                  json |> member "permission" |> to_bool_option
+                  |> Option.value ~default:false;
+              }
+          with
+          | Type_error (msg, _) -> Error msg
+          | Undefined (msg, _) -> Error msg
+
+        let to_yojson (e : t) : Yojson.Safe.t =
+          `Assoc
+            [
+              ("id", `String e.id);
+              ("type", `Int (permission_type_to_int e.type_));
+              ("permission", `Bool e.permission);
+            ]
+      end
+
+      type t = {
+        id : string;
+        application_id : string;
+        guild_id : string;
+        permissions : Entry.t list;
+      }
+      [@@deriving show, eq]
+
+      let id (p : t) : string = p.id
+      let application_id (p : t) : string = p.application_id
+      let guild_id (p : t) : string = p.guild_id
+      let permissions (p : t) : Entry.t list = p.permissions
+
+      let make ~(id : string) ~(application_id : string) ~(guild_id : string)
+          ~(permissions : Entry.t list) () : t =
+        { id; application_id; guild_id; permissions }
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let permissions =
+            match json |> member "permissions" with
+            | `List entries ->
+                List.map
+                  (fun entry ->
+                    match Entry.of_yojson entry with
+                    | Ok entry -> entry
+                    | Error msg -> raise (Failure msg))
+                  entries
+            | _ -> []
+          in
+          Ok
+            {
+              id = json |> member "id" |> to_string;
+              application_id =
+                json |> member "application_id" |> to_string_option
+                |> Option.value ~default:"";
+              guild_id =
+                json |> member "guild_id" |> to_string_option
+                |> Option.value ~default:"";
+              permissions;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+
+      let to_yojson (p : t) : Yojson.Safe.t =
+        `Assoc
+          [
+            ("id", `String p.id);
+            ("application_id", `String p.application_id);
+            ("guild_id", `String p.guild_id);
+            ("permissions", `List (List.map Entry.to_yojson p.permissions));
+          ]
+    end
 
     let localizations (json : Yojson.Safe.t) : (string * string) list =
       match json with
@@ -754,5 +938,79 @@ include (
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
       decode_list path resp
+
+    let guild_permissions_path ~(application_id : string) ~(guild_id : string) :
+        string =
+      "/applications/" ^ application_id ^ "/guilds/" ^ guild_id
+      ^ "/commands/permissions"
+
+    let command_permissions_path ~(application_id : string) ~(guild_id : string)
+        ~(command_id : string) : string =
+      "/applications/" ^ application_id ^ "/guilds/" ^ guild_id ^ "/commands/"
+      ^ command_id ^ "/permissions"
+
+    let decode_permissions (path : string) (resp : string) : Permissions.t =
+      match Permissions.of_yojson (Yojson.Safe.from_string resp) with
+      | Ok permissions -> permissions
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let decode_permissions_list (path : string) (resp : string) :
+        Permissions.t list =
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match Permissions.of_yojson json with
+          | Ok permissions -> permissions
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let fetch_guild_permissions (rest : Rest.t) ~(application_id : string)
+        ~(guild_id : string) : Permissions.t list =
+      let path = guild_permissions_path ~application_id ~guild_id in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_permissions_list path resp
+
+    let set_guild_permissions (rest : Rest.t) ~(application_id : string)
+        ~(guild_id : string) (permissions : Permissions.t list) :
+        Permissions.t list =
+      let path = guild_permissions_path ~application_id ~guild_id in
+      let body =
+        `List (List.map Permissions.to_yojson permissions)
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Put path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
+      decode_permissions_list path resp
+
+    let fetch_permissions (rest : Rest.t) ~(application_id : string)
+        ~(guild_id : string) ~(command_id : string) : Permissions.t =
+      let path =
+        command_permissions_path ~application_id ~guild_id ~command_id
+      in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      decode_permissions path resp
+
+    let set_permissions (rest : Rest.t) ~(application_id : string)
+        ~(guild_id : string) ~(command_id : string)
+        (permissions : Permissions.Entry.t list) : Permissions.t =
+      let path =
+        command_permissions_path ~application_id ~guild_id ~command_id
+      in
+      let body =
+        `Assoc
+          [
+            ( "permissions",
+              `List (List.map Permissions.Entry.to_yojson permissions) );
+          ]
+        |> Yojson.Safe.to_string
+      in
+      let code, resp = Rest.request rest ~body Rest.Put path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
+      decode_permissions path resp
   end :
     Application_command)
