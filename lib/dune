@@ -2,7 +2,10 @@
  (name discord)
  (public_name discord)
  (modules
+  application
   application_command
+  application_emoji
+  application_role_connection
   attachment
   audit_log
   auto_moderation
@@ -43,10 +46,12 @@
   rest
   role
   role_subscription_data
+  sku
   soundboard_sound
   stage_instance
   sticker
   subscription
+  team
   thread_member
   typing
   user

@@ -19,6 +19,24 @@ module type Oauth2 = sig
   val show : t -> string
   val of_yojson : Yojson.Safe.t -> (t, string) result
 
+  module Authorization : sig
+    type t = {
+      application : Application.t;
+      scopes : string list;
+      expires : string;
+      user : User.t option;
+    }
+
+    val application : t -> Application.t
+    val scopes : t -> string list
+    val expires : t -> string
+    val user : t -> User.t option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val show : t -> string
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   val authorization_url :
     client_id:string ->
     scopes:string list ->
@@ -43,6 +61,17 @@ module type Oauth2 = sig
     client_secret:string ->
     refresh_token:string ->
     t
+
+  val current_authorization : Rest.t -> access_token:string -> Authorization.t
+
+  val revoke :
+    Rest.t ->
+    client_id:string ->
+    client_secret:string ->
+    token:string ->
+    ?token_type_hint:string ->
+    unit ->
+    unit
 end
 
 include (
@@ -70,6 +99,59 @@ include (
       | Some scope ->
           String.split_on_char ' ' scope
           |> List.filter (fun value -> value <> "")
+
+    module Authorization = struct
+      type t = {
+        application : Application.t;
+        scopes : string list;
+        expires : string;
+        user : User.t option;
+      }
+      [@@deriving show, eq]
+
+      let application (a : t) : Application.t = a.application
+      let scopes (a : t) : string list = a.scopes
+      let expires (a : t) : string = a.expires
+      let user (a : t) : User.t option = a.user
+
+      let string_list (json : Yojson.Safe.t) : string list =
+        match json with
+        | `List values ->
+            List.filter_map
+              (function `String value -> Some value | _ -> None)
+              values
+        | _ -> []
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          match Application.of_yojson (json |> member "application") with
+          | Error msg -> Error msg
+          | Ok application -> (
+              let user =
+                match json |> member "user" with
+                | `Null -> Ok None
+                | value -> (
+                    match User.of_yojson value with
+                    | Ok user -> Ok (Some user)
+                    | Error msg -> Error msg)
+              in
+              match user with
+              | Error msg -> Error msg
+              | Ok user ->
+                  Ok
+                    {
+                      application;
+                      scopes = string_list (json |> member "scopes");
+                      expires =
+                        json |> member "expires" |> to_string_option
+                        |> Option.value ~default:"";
+                      user;
+                    })
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
 
     let of_yojson (json : Yojson.Safe.t) : (t, string) result =
       let open Yojson.Safe.Util in
@@ -156,5 +238,36 @@ include (
           ("client_id", client_id);
           ("client_secret", client_secret);
         ]
+
+    let current_authorization (rest : Rest.t) ~(access_token : string) :
+        Authorization.t =
+      let path = "/oauth2/@me" in
+      let code, resp =
+        Rest.request rest ~authorization:("Bearer " ^ access_token) Rest.Get
+          path
+      in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      match Authorization.of_yojson (Yojson.Safe.from_string resp) with
+      | Ok authorization -> authorization
+      | Error msg -> failwith (path ^ ": " ^ msg)
+
+    let revoke (rest : Rest.t) ~(client_id : string) ~(client_secret : string)
+        ~(token : string) ?token_type_hint () : unit =
+      let path = "/oauth2/token/revoke" in
+      let params =
+        [ ("token", token) ]
+        @ (match token_type_hint with
+          | Some value -> [ ("token_type_hint", value) ]
+          | None -> [])
+        @ [ ("client_id", client_id); ("client_secret", client_secret) ]
+      in
+      let body = form_body params in
+      let code, resp =
+        Rest.request rest ~authorization:""
+          ~content_type:"application/x-www-form-urlencoded" ~body Rest.Post path
+      in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
   end :
     Oauth2)
