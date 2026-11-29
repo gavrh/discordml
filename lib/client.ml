@@ -2325,8 +2325,12 @@ include (
             (handler_actions c.shard_disconnect_handlers (fun f -> f c payload))
       | Discord_private.P_shard.Shard_error { message } ->
           let payload : Event_payload.Shard_error.t = { shard_id; message } in
+          let log : Event_payload.Log.t =
+            { source = Event_payload.Log.Shard shard_id; message }
+          in
           run_actions "SHARD_ERROR"
-            (handler_actions c.shard_error_handlers (fun f -> f c payload))
+            (handler_actions c.shard_error_handlers (fun f -> f c payload)
+            @ handler_actions c.error_handlers (fun f -> f c log))
       | Discord_private.P_shard.Shard_reconnecting { delay } ->
           let payload : Event_payload.Shard_reconnecting.t =
             { shard_id; delay }
