@@ -200,6 +200,108 @@ let test_guild_edit_payload () =
   check "guild edit empty" (not (has_field "name" empty));
   check "guild edit empty afk" (not (has_field "afk_channel_id" empty))
 
+let test_channel_payloads () =
+  let overwrite =
+    json {|{"id":"o","type":0,"allow":"1024","deny":"0"}|}
+    |> Channel.Overwrite.of_yojson |> ok "overwrite"
+  in
+  let emoji =
+    json {|{"id":"e","name":"wave"}|} |> Emoji.of_yojson |> ok "emoji"
+  in
+  let payload =
+    Channel.create_payload ~name:"general" ~type_:0 ~topic:"chat" ~nsfw:true
+      ~parent_id:"cat" ~position:2 ~rate_limit_per_user:10
+      ~permission_overwrites:[ overwrite ] ~default_reaction_emoji:emoji ()
+  in
+  check_string "channel create name"
+    (field "name" payload |> Yojson.Safe.Util.to_string)
+    "general";
+  check_int "channel create type"
+    (field "type" payload |> Yojson.Safe.Util.to_int)
+    0;
+  check_string "channel create topic"
+    (field "topic" payload |> Yojson.Safe.Util.to_string)
+    "chat";
+  check_bool "channel create nsfw"
+    (field "nsfw" payload |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "channel create parent"
+    (field "parent_id" payload |> Yojson.Safe.Util.to_string)
+    "cat";
+  check_int "channel create position"
+    (field "position" payload |> Yojson.Safe.Util.to_int)
+    2;
+  check_int "channel create slowmode"
+    (field "rate_limit_per_user" payload |> Yojson.Safe.Util.to_int)
+    10;
+  let encoded_overwrite =
+    field "permission_overwrites" payload |> Yojson.Safe.Util.to_list |> List.hd
+  in
+  check_string "channel overwrite allow"
+    (field "allow" encoded_overwrite |> Yojson.Safe.Util.to_string)
+    "1024";
+  check_string "channel reaction emoji"
+    (field "default_reaction_emoji" payload
+    |> field "emoji_id" |> Yojson.Safe.Util.to_string)
+    "e";
+  let minimal = Channel.create_payload ~name:"minimal" () in
+  check "channel create minimal topic" (not (has_field "topic" minimal));
+  check "channel create minimal nsfw" (not (has_field "nsfw" minimal));
+  let edit =
+    Channel.edit_payload ~name:"renamed" ~nsfw:false ~rate_limit_per_user:10
+      ~archived:true ~applied_tags:[ "a"; "b" ] ()
+  in
+  check_string "channel edit name"
+    (field "name" edit |> Yojson.Safe.Util.to_string)
+    "renamed";
+  check_bool "channel edit nsfw"
+    (field "nsfw" edit |> Yojson.Safe.Util.to_bool)
+    false;
+  check_int "channel edit slowmode"
+    (field "rate_limit_per_user" edit |> Yojson.Safe.Util.to_int)
+    10;
+  check_bool "channel edit archived"
+    (field "archived" edit |> Yojson.Safe.Util.to_bool)
+    true;
+  check_list "channel edit tags"
+    (field "applied_tags" edit |> Yojson.Safe.Util.to_list)
+    [ `String "a"; `String "b" ];
+  let positions =
+    Channel.positions_payload
+      [
+        {
+          Channel.update_channel_id = "c1";
+          update_position = 3;
+          update_lock_permissions = Some true;
+          update_parent_id = Some "p";
+        };
+        {
+          Channel.update_channel_id = "c2";
+          update_position = 0;
+          update_lock_permissions = None;
+          update_parent_id = None;
+        };
+      ]
+  in
+  let updates = Yojson.Safe.Util.to_list positions in
+  let first = List.hd updates in
+  check_string "channel position id"
+    (field "id" first |> Yojson.Safe.Util.to_string)
+    "c1";
+  check_int "channel position"
+    (field "position" first |> Yojson.Safe.Util.to_int)
+    3;
+  check_bool "channel position lock"
+    (field "lock_permissions" first |> Yojson.Safe.Util.to_bool)
+    true;
+  check_string "channel position parent"
+    (field "parent_id" first |> Yojson.Safe.Util.to_string)
+    "p";
+  let second = List.nth updates 1 in
+  check "channel position lock omitted"
+    (not (has_field "lock_permissions" second));
+  check "channel position parent omitted" (not (has_field "parent_id" second))
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
@@ -208,4 +310,5 @@ let () =
   test_upload_payload ();
   test_component_payload ();
   test_guild_edit_payload ();
+  test_channel_payloads ();
   finish ()

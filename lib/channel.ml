@@ -208,6 +208,56 @@ module type Channel = sig
   val send : Rest.t -> t -> ?nonce:string -> string -> unit
   val send_file : Rest.t -> t -> Attachment.Upload.t -> unit
   val fetch : Rest.t -> string -> t
+  val list : Rest.t -> guild_id:string -> t list
+
+  val create_guild_channel :
+    Rest.t ->
+    guild_id:string ->
+    name:string ->
+    ?type_:int ->
+    ?topic:string ->
+    ?bitrate:int ->
+    ?user_limit:int ->
+    ?rate_limit_per_user:int ->
+    ?position:int ->
+    ?permission_overwrites:Overwrite.t list ->
+    ?parent_id:string ->
+    ?nsfw:bool ->
+    ?rtc_region:string ->
+    ?video_quality_mode:int ->
+    ?default_auto_archive_duration:int ->
+    ?default_thread_rate_limit_per_user:int ->
+    ?available_tags:Forum_tag.t list ->
+    ?default_reaction_emoji:Emoji.t ->
+    ?default_sort_order:int ->
+    ?default_forum_layout:int ->
+    ?flags:int ->
+    ?reason:string ->
+    unit ->
+    t
+
+  val create_payload :
+    name:string ->
+    ?type_:int ->
+    ?topic:string ->
+    ?bitrate:int ->
+    ?user_limit:int ->
+    ?rate_limit_per_user:int ->
+    ?position:int ->
+    ?permission_overwrites:Overwrite.t list ->
+    ?parent_id:string ->
+    ?nsfw:bool ->
+    ?rtc_region:string ->
+    ?video_quality_mode:int ->
+    ?default_auto_archive_duration:int ->
+    ?default_thread_rate_limit_per_user:int ->
+    ?available_tags:Forum_tag.t list ->
+    ?default_reaction_emoji:Emoji.t ->
+    ?default_sort_order:int ->
+    ?default_forum_layout:int ->
+    ?flags:int ->
+    unit ->
+    Yojson.Safe.t
 
   val edit :
     Rest.t ->
@@ -236,10 +286,56 @@ module type Channel = sig
     ?default_sort_order:int ->
     ?default_forum_layout:int ->
     ?default_thread_rate_limit_per_user:int ->
+    ?reason:string ->
     unit ->
     t
 
-  val delete : Rest.t -> t -> unit
+  val edit_payload :
+    ?name:string ->
+    ?type_:int ->
+    ?position:int ->
+    ?topic:string ->
+    ?nsfw:bool ->
+    ?rate_limit_per_user:int ->
+    ?bitrate:int ->
+    ?user_limit:int ->
+    ?rtc_region:string ->
+    ?video_quality_mode:int ->
+    ?permission_overwrites:Overwrite.t list ->
+    ?parent_id:string ->
+    ?default_auto_archive_duration:int ->
+    ?flags:int ->
+    ?archived:bool ->
+    ?auto_archive_duration:int ->
+    ?locked:bool ->
+    ?invitable:bool ->
+    ?applied_tags:string list ->
+    ?available_tags:Forum_tag.t list ->
+    ?default_reaction_emoji:Emoji.t ->
+    ?default_sort_order:int ->
+    ?default_forum_layout:int ->
+    ?default_thread_rate_limit_per_user:int ->
+    unit ->
+    Yojson.Safe.t
+
+  val delete : Rest.t -> t -> ?reason:string -> unit -> unit
+
+  type position_update = {
+    update_channel_id : string;
+    update_position : int;
+    update_lock_permissions : bool option;
+    update_parent_id : string option;
+  }
+
+  val update_positions :
+    Rest.t ->
+    guild_id:string ->
+    position_update list ->
+    ?reason:string ->
+    unit ->
+    unit
+
+  val positions_payload : position_update list -> Yojson.Safe.t
   val create_overwrite : Rest.t -> t -> Overwrite.t -> t
   val edit_overwrite : Rest.t -> t -> Overwrite.t -> t
   val delete_overwrite : Rest.t -> t -> string -> unit
@@ -526,6 +622,14 @@ include (
       threads : t list;
       members : Thread_member.t list;
       has_more : bool;
+    }
+    [@@deriving show, eq]
+
+    type position_update = {
+      update_channel_id : string;
+      update_position : int;
+      update_lock_permissions : bool option;
+      update_parent_id : string option;
     }
     [@@deriving show, eq]
 
@@ -930,69 +1034,200 @@ include (
             (fun value -> `String value)
             (Forum_tag.emoji_name tag))
 
+    let reason_headers (reason : string option) : (string * string) list =
+      match reason with
+      | None -> []
+      | Some reason ->
+          [ ("X-Audit-Log-Reason", Uri.pct_encode ~component:`Generic reason) ]
+
+    let list (rest : Rest.t) ~(guild_id : string) : t list =
+      let path = "/guilds/" ^ guild_id ^ "/channels" in
+      let code, resp = Rest.request rest Rest.Get path in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
+      Yojson.Safe.from_string resp
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun json ->
+          match of_yojson json with
+          | Ok channel -> channel
+          | Error msg -> failwith (path ^ ": " ^ msg))
+
+    let create_payload ~(name : string) ?type_ ?topic ?bitrate ?user_limit
+        ?rate_limit_per_user ?position ?permission_overwrites ?parent_id ?nsfw
+        ?rtc_region ?video_quality_mode ?default_auto_archive_duration
+        ?default_thread_rate_limit_per_user ?available_tags
+        ?default_reaction_emoji ?default_sort_order ?default_forum_layout ?flags
+        () : Yojson.Safe.t =
+      `Assoc
+        ([ ("name", `String name) ]
+        @ optional_field "type" (fun value -> `Int value) type_
+        @ optional_field "topic" (fun value -> `String value) topic
+        @ optional_field "bitrate" (fun value -> `Int value) bitrate
+        @ optional_field "user_limit" (fun value -> `Int value) user_limit
+        @ optional_field "rate_limit_per_user"
+            (fun value -> `Int value)
+            rate_limit_per_user
+        @ optional_field "position" (fun value -> `Int value) position
+        @ optional_field "permission_overwrites"
+            (fun values -> `List (List.map overwrite_to_yojson values))
+            permission_overwrites
+        @ optional_field "parent_id" (fun value -> `String value) parent_id
+        @ optional_field "nsfw" (fun value -> `Bool value) nsfw
+        @ optional_field "rtc_region" (fun value -> `String value) rtc_region
+        @ optional_field "video_quality_mode"
+            (fun value -> `Int value)
+            video_quality_mode
+        @ optional_field "default_auto_archive_duration"
+            (fun value -> `Int value)
+            default_auto_archive_duration
+        @ optional_field "default_thread_rate_limit_per_user"
+            (fun value -> `Int value)
+            default_thread_rate_limit_per_user
+        @ optional_field "available_tags"
+            (fun values -> `List (List.map forum_tag_to_yojson values))
+            available_tags
+        @ optional_field "default_reaction_emoji"
+            default_reaction_emoji_to_yojson default_reaction_emoji
+        @ optional_field "default_sort_order"
+            (fun value -> `Int value)
+            default_sort_order
+        @ optional_field "default_forum_layout"
+            (fun value -> `Int value)
+            default_forum_layout
+        @ optional_field "flags" (fun value -> `Int value) flags)
+
+    let create_guild_channel (rest : Rest.t) ~(guild_id : string)
+        ~(name : string) ?type_ ?topic ?bitrate ?user_limit ?rate_limit_per_user
+        ?position ?permission_overwrites ?parent_id ?nsfw ?rtc_region
+        ?video_quality_mode ?default_auto_archive_duration
+        ?default_thread_rate_limit_per_user ?available_tags
+        ?default_reaction_emoji ?default_sort_order ?default_forum_layout ?flags
+        ?reason () : t =
+      let path = "/guilds/" ^ guild_id ^ "/channels" in
+      let body =
+        create_payload ~name ?type_ ?topic ?bitrate ?user_limit
+          ?rate_limit_per_user ?position ?permission_overwrites ?parent_id ?nsfw
+          ?rtc_region ?video_quality_mode ?default_auto_archive_duration
+          ?default_thread_rate_limit_per_user ?available_tags
+          ?default_reaction_emoji ?default_sort_order ?default_forum_layout
+          ?flags ()
+        |> Yojson.Safe.to_string
+      in
+      let code, resp =
+        Rest.request rest ~headers:(reason_headers reason) ~body Rest.Post path
+      in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
+      decode path resp
+
+    let edit_payload ?name ?type_ ?position ?topic ?nsfw ?rate_limit_per_user
+        ?bitrate ?user_limit ?rtc_region ?video_quality_mode
+        ?permission_overwrites ?parent_id ?default_auto_archive_duration ?flags
+        ?archived ?auto_archive_duration ?locked ?invitable ?applied_tags
+        ?available_tags ?default_reaction_emoji ?default_sort_order
+        ?default_forum_layout ?default_thread_rate_limit_per_user () :
+        Yojson.Safe.t =
+      `Assoc
+        (optional_field "name" (fun value -> `String value) name
+        @ optional_field "type" (fun value -> `Int value) type_
+        @ optional_field "position" (fun value -> `Int value) position
+        @ optional_field "topic" (fun value -> `String value) topic
+        @ optional_field "nsfw" (fun value -> `Bool value) nsfw
+        @ optional_field "rate_limit_per_user"
+            (fun value -> `Int value)
+            rate_limit_per_user
+        @ optional_field "bitrate" (fun value -> `Int value) bitrate
+        @ optional_field "user_limit" (fun value -> `Int value) user_limit
+        @ optional_field "rtc_region" (fun value -> `String value) rtc_region
+        @ optional_field "video_quality_mode"
+            (fun value -> `Int value)
+            video_quality_mode
+        @ optional_field "permission_overwrites"
+            (fun values -> `List (List.map overwrite_to_yojson values))
+            permission_overwrites
+        @ optional_field "parent_id" (fun value -> `String value) parent_id
+        @ optional_field "default_auto_archive_duration"
+            (fun value -> `Int value)
+            default_auto_archive_duration
+        @ optional_field "flags" (fun value -> `Int value) flags
+        @ optional_field "archived" (fun value -> `Bool value) archived
+        @ optional_field "auto_archive_duration"
+            (fun value -> `Int value)
+            auto_archive_duration
+        @ optional_field "locked" (fun value -> `Bool value) locked
+        @ optional_field "invitable" (fun value -> `Bool value) invitable
+        @ optional_field "applied_tags" strings applied_tags
+        @ optional_field "available_tags"
+            (fun values -> `List (List.map forum_tag_to_yojson values))
+            available_tags
+        @ optional_field "default_reaction_emoji"
+            default_reaction_emoji_to_yojson default_reaction_emoji
+        @ optional_field "default_sort_order"
+            (fun value -> `Int value)
+            default_sort_order
+        @ optional_field "default_forum_layout"
+            (fun value -> `Int value)
+            default_forum_layout
+        @ optional_field "default_thread_rate_limit_per_user"
+            (fun value -> `Int value)
+            default_thread_rate_limit_per_user)
+
     let edit (rest : Rest.t) (c : t) ?name ?type_ ?position ?topic ?nsfw
         ?rate_limit_per_user ?bitrate ?user_limit ?rtc_region
         ?video_quality_mode ?permission_overwrites ?parent_id
         ?default_auto_archive_duration ?flags ?archived ?auto_archive_duration
         ?locked ?invitable ?applied_tags ?available_tags ?default_reaction_emoji
         ?default_sort_order ?default_forum_layout
-        ?default_thread_rate_limit_per_user () : t =
+        ?default_thread_rate_limit_per_user ?reason () : t =
       let path = "/channels/" ^ (common_of c).id in
       let body =
-        `Assoc
-          (optional_field "name" (fun value -> `String value) name
-          @ optional_field "type" (fun value -> `Int value) type_
-          @ optional_field "position" (fun value -> `Int value) position
-          @ optional_field "topic" (fun value -> `String value) topic
-          @ optional_field "nsfw" (fun value -> `Bool value) nsfw
-          @ optional_field "rate_limit_per_user"
-              (fun value -> `Int value)
-              rate_limit_per_user
-          @ optional_field "bitrate" (fun value -> `Int value) bitrate
-          @ optional_field "user_limit" (fun value -> `Int value) user_limit
-          @ optional_field "rtc_region" (fun value -> `String value) rtc_region
-          @ optional_field "video_quality_mode"
-              (fun value -> `Int value)
-              video_quality_mode
-          @ optional_field "permission_overwrites"
-              (fun values -> `List (List.map overwrite_to_yojson values))
-              permission_overwrites
-          @ optional_field "parent_id" (fun value -> `String value) parent_id
-          @ optional_field "default_auto_archive_duration"
-              (fun value -> `Int value)
-              default_auto_archive_duration
-          @ optional_field "flags" (fun value -> `Int value) flags
-          @ optional_field "archived" (fun value -> `Bool value) archived
-          @ optional_field "auto_archive_duration"
-              (fun value -> `Int value)
-              auto_archive_duration
-          @ optional_field "locked" (fun value -> `Bool value) locked
-          @ optional_field "invitable" (fun value -> `Bool value) invitable
-          @ optional_field "applied_tags" strings applied_tags
-          @ optional_field "available_tags"
-              (fun values -> `List (List.map forum_tag_to_yojson values))
-              available_tags
-          @ optional_field "default_reaction_emoji"
-              default_reaction_emoji_to_yojson default_reaction_emoji
-          @ optional_field "default_sort_order"
-              (fun value -> `Int value)
-              default_sort_order
-          @ optional_field "default_forum_layout"
-              (fun value -> `Int value)
-              default_forum_layout
-          @ optional_field "default_thread_rate_limit_per_user"
-              (fun value -> `Int value)
-              default_thread_rate_limit_per_user)
+        edit_payload ?name ?type_ ?position ?topic ?nsfw ?rate_limit_per_user
+          ?bitrate ?user_limit ?rtc_region ?video_quality_mode
+          ?permission_overwrites ?parent_id ?default_auto_archive_duration
+          ?flags ?archived ?auto_archive_duration ?locked ?invitable
+          ?applied_tags ?available_tags ?default_reaction_emoji
+          ?default_sort_order ?default_forum_layout
+          ?default_thread_rate_limit_per_user ()
         |> Yojson.Safe.to_string
       in
-      let code, resp = Rest.request rest ~body Rest.Patch path in
+      let code, resp =
+        Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
+      in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
-    let delete (rest : Rest.t) (c : t) : unit =
+    let position_update_to_yojson (update : position_update) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("id", `String update.update_channel_id);
+           ("position", `Int update.update_position);
+         ]
+        @ optional_field "lock_permissions"
+            (fun value -> `Bool value)
+            update.update_lock_permissions
+        @ optional_field "parent_id"
+            (fun value -> `String value)
+            update.update_parent_id)
+
+    let positions_payload (updates : position_update list) : Yojson.Safe.t =
+      `List (List.map position_update_to_yojson updates)
+
+    let update_positions (rest : Rest.t) ~(guild_id : string)
+        (updates : position_update list) ?reason () : unit =
+      let path = "/guilds/" ^ guild_id ^ "/channels" in
+      let body = positions_payload updates |> Yojson.Safe.to_string in
+      let code, resp =
+        Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
+      in
+      if code < 200 || code >= 300 then
+        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
+
+    let delete (rest : Rest.t) (c : t) ?reason () : unit =
       let path = "/channels/" ^ (common_of c).id in
-      let code, resp = Rest.request rest Rest.Delete path in
+      let code, resp =
+        Rest.request rest ~headers:(reason_headers reason) Rest.Delete path
+      in
       if code < 200 || code >= 300 then
         failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
 
