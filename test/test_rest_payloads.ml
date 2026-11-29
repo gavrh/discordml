@@ -391,6 +391,29 @@ let test_member_payloads () =
   let empty = Member.edit_payload () in
   check "member edit empty nick" (not (has_field "nick" empty))
 
+let test_ban_payloads () =
+  let create = Guild_ban.create_payload ~delete_message_seconds:3600 () in
+  check_int "ban create delete seconds"
+    (field "delete_message_seconds" create |> Yojson.Safe.Util.to_int)
+    3600;
+  let empty = Guild_ban.create_payload () in
+  check "ban create empty" (not (has_field "delete_message_seconds" empty));
+  let bulk =
+    Guild_ban.bulk_payload ~user_ids:[ "u1"; "u2" ] ~delete_message_seconds:0 ()
+  in
+  check_list "bulk ban users"
+    (field "user_ids" bulk |> Yojson.Safe.Util.to_list)
+    [ `String "u1"; `String "u2" ];
+  check_int "bulk ban delete seconds"
+    (field "delete_message_seconds" bulk |> Yojson.Safe.Util.to_int)
+    0;
+  let result =
+    json {|{"banned_users":["u1"],"failed_users":["u2"]}|}
+    |> Guild_ban.bulk_ban_result_of_yojson |> ok "bulk ban result"
+  in
+  check_list "bulk ban banned" (Guild_ban.banned_users result) [ "u1" ];
+  check_list "bulk ban failed" (Guild_ban.failed_users result) [ "u2" ]
+
 let () =
   test_authorization_url ();
   test_authorization_url_options ();
@@ -402,4 +425,5 @@ let () =
   test_channel_payloads ();
   test_role_payloads ();
   test_member_payloads ();
+  test_ban_payloads ();
   finish ()
