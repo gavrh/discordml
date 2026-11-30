@@ -9,12 +9,15 @@ type idle_connection = {
   since : float;
 }
 
+type failure = Timeout | Network of { message : string; retryable : bool }
+
 type t = {
   connect :
     sw:Eio.Switch.t -> on_connection:(connection -> unit) -> Uri.t -> connection;
   sw : Eio.Switch.t;
   token : string;
   timeout : 'a. float -> (unit -> 'a) -> ('a, [ `Timeout ]) result;
+  default_timeout : float;
   now : unit -> float;
   mutex : Eio.Mutex.t;
   idle : (string, idle_connection list) Hashtbl.t;
@@ -82,27 +85,30 @@ let pooling_enabled_from_env () =
   | Some ("0" | "false" | "no" | "off") -> false
   | _ -> true
 
-let create ?(pooling = pooling_enabled_from_env ()) ~(sw : Eio.Switch.t)
-    ~(net : 'a Eio.Net.t) ~(clock : 'b Eio.Time.clock) ~(token : string) () : t
-    =
+let create ?(timeout = request_timeout) ?(pooling = pooling_enabled_from_env ())
+    ~(sw : Eio.Switch.t) ~(net : 'a Eio.Net.t) ~(clock : 'b Eio.Time.clock)
+    ~(token : string) () : t =
   Mirage_crypto_rng_unix.use_default ();
   let https = https () in
   let connect ~sw ~on_connection uri =
     connect_uri ~sw ~net ~https ~on_connection uri
   in
-  let timeout : 'a. float -> (unit -> 'a) -> ('a, [ `Timeout ]) result =
+  let timeout_fn : 'a. float -> (unit -> 'a) -> ('a, [ `Timeout ]) result =
    fun duration f -> Eio.Time.with_timeout clock duration (fun () -> Ok (f ()))
   in
   {
     connect;
     sw;
     token;
-    timeout;
+    timeout = timeout_fn;
+    default_timeout = timeout;
     now = (fun () -> Eio.Time.now clock);
     mutex = Eio.Mutex.create ();
     idle = Hashtbl.create 0;
     pooling;
   }
+
+let now (t : t) : float = t.now ()
 
 let cohttp_meth (meth : string) =
   match meth with
@@ -294,7 +300,9 @@ let retryable_exception = function
 let send (t : t) ?(headers = []) ?(body : string option)
     ?(files : (string * string * string option) list = [])
     ?(file_field = "files") ?content_type ?(authorization = "Bot " ^ t.token)
-    ~(meth : string) (path : string) =
+    ?timeout ~(meth : string) (path : string) :
+    (Cohttp.Response.t * string, failure) result =
+  let timeout = Option.value timeout ~default:t.default_timeout in
   let uri = Uri.of_string (endpoint ^ path) in
   let content_type, body =
     if files = [] then
@@ -321,7 +329,7 @@ let send (t : t) ?(headers = []) ?(body : string option)
     let result =
       try
         match
-          t.timeout request_timeout (fun () ->
+          t.timeout timeout (fun () ->
               let entry, is_reused = acquire t ~fresh ~on_connection uri in
               reused := is_reused;
               let response =
@@ -331,12 +339,20 @@ let send (t : t) ?(headers = []) ?(body : string option)
               (entry, response))
         with
         | Ok value -> Ok value
-        | Error `Timeout -> Error `Timeout
+        | Error `Timeout -> Error Timeout
       with
       | Eio.Cancel.Cancelled _ as exn ->
           Option.iter close_connection !current;
           raise exn
-      | exn -> Error (`Exn exn)
+      | Failure message ->
+          Option.iter close_connection !current;
+          Error (Network { message; retryable = false })
+      | exn ->
+          Option.iter close_connection !current;
+          if retryable_exception exn then
+            Error
+              (Network { message = Printexc.to_string exn; retryable = true })
+          else raise exn
     in
     match result with
     | Ok (entry, (response, body)) ->
@@ -345,16 +361,14 @@ let send (t : t) ?(headers = []) ?(body : string option)
           && Cohttp.Response.has_body response <> `Unknown
         then release t host entry
         else close_connection entry.conn;
-        (response, body)
-    | Error `Timeout ->
+        Ok (response, body)
+    | Error Timeout ->
         Option.iter close_connection !current;
-        failwith
-          (Printf.sprintf "rest: %s %s timed out after %.0fs" meth path
-             request_timeout)
-    | Error (`Exn exn) ->
+        Error Timeout
+    | Error (Network failure) ->
         Option.iter close_connection !current;
-        if !reused && (not retried) && retryable_exception exn then
+        if !reused && (not retried) && failure.retryable then
           attempt ~retried:true ~fresh:true
-        else raise exn
+        else Error (Network failure)
   in
   attempt ~retried:false ~fresh:false
