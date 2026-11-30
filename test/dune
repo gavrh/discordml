@@ -16,3 +16,12 @@
  (libraries discord discord_private yojson uri eio eio_main)
  (deps
   (glob_files fixtures/*.json)))
+
+(executable
+ (name fake_shard_worker)
+ (libraries discord yojson eio eio_main unix))
+
+(test
+ (name test_sharding_manager)
+ (libraries discord yojson eio eio_main)
+ (deps %{exe:fake_shard_worker.exe}))

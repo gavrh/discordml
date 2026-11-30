@@ -34,6 +34,15 @@ module type Client = sig
   val token : t -> string option
   val create : int -> t
   val start : env:Eio_unix.Stdenv.base -> t -> string -> unit
+
+  val start_shard :
+    env:Eio_unix.Stdenv.base ->
+    t ->
+    string ->
+    shard_id:int ->
+    shard_count:int ->
+    unit
+
   val destroy : t -> unit
   val is_ready : t -> bool
   val ready_at : t -> float option
@@ -4222,7 +4231,8 @@ include (
         rest = None;
       }
 
-    let start ~(env : Eio_unix.Stdenv.base) (c : t) (token : string) : unit =
+    let start_with_shards ?shard_ids ?num_shards ~(env : Eio_unix.Stdenv.base)
+        (c : t) (token : string) : unit =
       let net = Eio.Stdenv.net env in
       let clock = Eio.Stdenv.clock env in
       c.token <- Some token;
@@ -4240,7 +4250,21 @@ include (
             let rest = Rest.create ~sw ~net ~clock ~token in
             c.rest <- Some rest;
             let info = Rest.gateway_bot rest in
-            c.num_shards <- info.shards;
+            let num_shards =
+              match num_shards with Some value -> value | None -> info.shards
+            in
+            c.num_shards <- num_shards;
+            let shard_ids =
+              match shard_ids with
+              | Some ids -> ids
+              | None -> List.init num_shards Fun.id
+            in
+            List.iter
+              (fun id ->
+                if id < 0 || id >= num_shards then
+                  invalid_arg
+                    (Printf.sprintf "client: shard id %d is out of range" id))
+              shard_ids;
             let session_limit_waited = ref false in
             let open Yojson.Safe.Util in
             let dispatch (name : string) (json : Yojson.Safe.t) : unit =
@@ -4453,45 +4477,53 @@ include (
                     (availability_actions @ member_available_actions
                    @ diff_actions @ generic_actions)
             in
-            let rec spawn i =
-              if i < info.shards then begin
-                if i >= info.sessions_remaining && not !session_limit_waited
-                then begin
-                  session_limit_waited := true;
-                  let message =
-                    Printf.sprintf
-                      "discordml: gateway session start limit: %d session(s) \
-                       remaining for %d shard(s); starting the allowed shards \
-                       and waiting %.0fs before the rest"
-                      info.sessions_remaining info.shards
-                      info.sessions_reset_after
+            let rec spawn = function
+              | [] -> ()
+              | i :: rest ->
+                  if i >= info.sessions_remaining && not !session_limit_waited
+                  then begin
+                    session_limit_waited := true;
+                    let message =
+                      Printf.sprintf
+                        "discordml: gateway session start limit: %d session(s) \
+                         remaining for %d shard(s); starting the allowed \
+                         shards and waiting %.0fs before the rest"
+                        info.sessions_remaining num_shards
+                        info.sessions_reset_after
+                    in
+                    prerr_endline message;
+                    emit_log c.warn_handlers c Event_payload.Log.Client message;
+                    Eio.Time.sleep clock info.sessions_reset_after
+                  end;
+                  let shard =
+                    Discord_private.P_shard.connect ~url:info.url ~id:i
+                      ~num_shards ~token ~intents:c.intents
                   in
-                  prerr_endline message;
-                  emit_log c.warn_handlers c Event_payload.Log.Client message;
-                  Eio.Time.sleep clock info.sessions_reset_after
-                end;
-                let shard =
-                  Discord_private.P_shard.connect ~url:info.url ~id:i
-                    ~num_shards:info.shards ~token ~intents:c.intents
-                in
-                Eio.Mutex.use_rw ~protect:true c.shards_mutex (fun () ->
-                    Hashtbl.replace c.shards i shard);
-                Eio.Fiber.fork ~sw (fun () ->
-                    Fun.protect
-                      ~finally:(fun () ->
-                        Eio.Mutex.use_rw ~protect:true c.shards_mutex (fun () ->
-                            Hashtbl.remove c.shards i))
-                      (fun () ->
-                        Discord_private.P_shard.run
-                          ~on_event:(fun shard event ->
-                            dispatch_shard_event ~sw c shard event)
-                          ~net ~dispatch clock shard));
-                if (i + 1) mod info.max_concurrency = 0 && i + 1 < info.shards
-                then Eio.Time.sleep clock 5.;
-                spawn (i + 1)
-              end
+                  Eio.Mutex.use_rw ~protect:true c.shards_mutex (fun () ->
+                      Hashtbl.replace c.shards i shard);
+                  Eio.Fiber.fork ~sw (fun () ->
+                      Fun.protect
+                        ~finally:(fun () ->
+                          Eio.Mutex.use_rw ~protect:true c.shards_mutex
+                            (fun () -> Hashtbl.remove c.shards i))
+                        (fun () ->
+                          Discord_private.P_shard.run
+                            ~on_event:(fun shard event ->
+                              dispatch_shard_event ~sw c shard event)
+                            ~net ~dispatch clock shard));
+                  if (i + 1) mod info.max_concurrency = 0 && rest <> [] then
+                    Eio.Time.sleep clock 5.;
+                  spawn rest
             in
-            spawn 0
+            spawn shard_ids
           with Destroyed -> ())
+
+    let start ~(env : Eio_unix.Stdenv.base) (c : t) (token : string) : unit =
+      start_with_shards ~env c token
+
+    let start_shard ~(env : Eio_unix.Stdenv.base) (c : t) (token : string)
+        ~(shard_id : int) ~(shard_count : int) : unit =
+      start_with_shards ~env ~shard_ids:[ shard_id ] ~num_shards:shard_count c
+        token
   end :
     Client)
