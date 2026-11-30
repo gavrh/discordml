@@ -38,14 +38,18 @@ end
 module Message_reaction = struct
   type t = {
     reaction : Reaction.t;
+    reaction_partial : Reaction.Partial.t;
     user_id : string;
     user : User.t option;
+    user_partial : User.Partial.t option;
     details : Reaction_details.t;
   }
 
   let reaction (t : t) : Reaction.t = t.reaction
+  let reaction_partial (t : t) : Reaction.Partial.t = t.reaction_partial
   let user_id (t : t) : string = t.user_id
   let user (t : t) : User.t option = t.user
+  let user_partial (t : t) : User.Partial.t option = t.user_partial
   let details (t : t) : Reaction_details.t = t.details
 end
 
@@ -88,6 +92,7 @@ module Message_poll_vote = struct
     message_id : string;
     guild_id : string option;
     answer_id : int;
+    answer : Poll.Answer.Partial.t;
     poll : Poll.t option;
   }
 
@@ -96,6 +101,7 @@ module Message_poll_vote = struct
   let message_id (t : t) : string = t.message_id
   let guild_id (t : t) : string option = t.guild_id
   let answer_id (t : t) : int = t.answer_id
+  let answer (t : t) : Poll.Answer.Partial.t = t.answer
   let poll (t : t) : Poll.t option = t.poll
 end
 
@@ -203,6 +209,7 @@ module Thread_members_update = struct
     added : Thread_member.t list;
     removed : Thread_member.t list;
     removed_user_ids : string list;
+    removed_partial : Thread_member.Partial.t list;
     member_count : int;
     thread : Channel.t option;
   }
@@ -212,6 +219,7 @@ module Thread_members_update = struct
   let added (t : t) : Thread_member.t list = t.added
   let removed (t : t) : Thread_member.t list = t.removed
   let removed_user_ids (t : t) : string list = t.removed_user_ids
+  let removed_partial (t : t) : Thread_member.Partial.t list = t.removed_partial
   let member_count (t : t) : int = t.member_count
   let thread (t : t) : Channel.t option = t.thread
 end
@@ -410,6 +418,18 @@ module Guild_soundboard_sounds_update = struct
   let guild_id (t : t) : string = t.guild_id
   let sounds (t : t) : Soundboard_sound.t list = t.sounds
   let guild (t : t) : Guild.t option = t.guild
+end
+
+module Guild_soundboard_sound_delete = struct
+  type t = {
+    guild_id : string;
+    sound_id : string;
+    sound : Soundboard_sound.Partial.t option;
+  }
+
+  let guild_id (t : t) : string = t.guild_id
+  let sound_id (t : t) : string = t.sound_id
+  let sound (t : t) : Soundboard_sound.Partial.t option = t.sound
 end
 
 module Log = struct

@@ -269,6 +269,9 @@ module type Client = sig
   val on_guild_soundboard_sound_delete :
     t -> (t -> Soundboard_sound.t -> unit) -> unit
 
+  val on_guild_soundboard_sound_delete_partial :
+    t -> (t -> Event_payload.Guild_soundboard_sound_delete.t -> unit) -> unit
+
   val on_guild_soundboard_sounds_update :
     t -> (t -> Event_payload.Guild_soundboard_sounds_update.t -> unit) -> unit
 
@@ -2466,6 +2469,20 @@ include (
               put_user c (Member.user member)
           | Error msg -> log_decode_error c name msg)
 
+    let payload_user_partial (json : Yojson.Safe.t) : User.Partial.t option =
+      let open Yojson.Safe.Util in
+      let decode (json : Yojson.Safe.t) : User.Partial.t option =
+        match User.Partial.of_yojson json with
+        | Ok user -> Some user
+        | Error _ -> None
+      in
+      match json |> member "member" |> member "user" with
+      | `Assoc _ as user -> decode user
+      | _ -> (
+          match json |> member "user" with
+          | `Assoc _ as user -> decode user
+          | _ -> None)
+
     let log_handler_error (event : string) (exn : exn) : unit =
       prerr_endline ("handler error (" ^ event ^ "): " ^ Printexc.to_string exn)
 
@@ -2708,8 +2725,10 @@ include (
           let payload : Event_payload.Message_reaction.t =
             {
               reaction;
+              reaction_partial = Reaction.partial reaction;
               user_id = update.user_id;
               user;
+              user_partial = payload_user_partial json;
               details = { burst = update.burst; type_ = update.type_ };
             }
           in
@@ -3152,6 +3171,17 @@ include (
               let removed_user_ids =
                 string_list (json |> member "removed_member_ids")
               in
+              let removed_partial =
+                List.map
+                  (fun (user_id : string) : Thread_member.Partial.t ->
+                    {
+                      id = None;
+                      user_id = Some user_id;
+                      join_timestamp = None;
+                      flags = None;
+                    })
+                  removed_user_ids
+              in
               let member_count =
                 json |> member "member_count" |> to_int_option
                 |> Option.value ~default:0
@@ -3163,6 +3193,7 @@ include (
                   added;
                   removed = snap.thread_members;
                   removed_user_ids;
+                  removed_partial;
                   member_count;
                   thread = snap.channel;
                 }
@@ -3575,6 +3606,31 @@ include (
               | Error msg ->
                   log_decode_error c "GUILD_SOUNDBOARD_SOUND_DELETE" msg))
 
+    let on_guild_soundboard_sound_delete_partial (c : t)
+        (f : t -> Event_payload.Guild_soundboard_sound_delete.t -> unit) : unit
+        =
+      add_handler c Discord_private.P_event.Guild_soundboard_sound_delete
+        (fun t snap json ->
+          let open Yojson.Safe.Util in
+          match
+            ( json |> member "guild_id" |> to_string_option,
+              json |> member "sound_id" |> to_string_option )
+          with
+          | Some guild_id, Some sound_id ->
+              let sound =
+                match snap.soundboard_sound with
+                | Some sound -> Some (Soundboard_sound.partial sound)
+                | None -> (
+                    match Soundboard_sound.Partial.of_yojson json with
+                    | Ok sound -> Some sound
+                    | Error msg ->
+                        log_decode_error c "GUILD_SOUNDBOARD_SOUND_DELETE" msg;
+                        None)
+              in
+              f t { guild_id; sound_id; sound }
+          | _ ->
+              log_decode_error c "GUILD_SOUNDBOARD_SOUND_DELETE" "missing ids")
+
     let on_guild_soundboard_sounds_update (c : t)
         (f : t -> Event_payload.Guild_soundboard_sounds_update.t -> unit) : unit
         =
@@ -3867,8 +3923,31 @@ include (
           | Some message -> Message.poll message
           | None -> None
         in
+        let answer : Poll.Answer.Partial.t =
+          let fallback : Poll.Answer.Partial.t =
+            { answer_id = Some answer_id; media = None }
+          in
+          match poll with
+          | Some poll -> (
+              match
+                List.find_opt
+                  (fun answer -> Poll.Answer.answer_id answer = answer_id)
+                  (Poll.answers poll)
+              with
+              | Some answer -> Poll.Answer.partial answer
+              | None -> fallback)
+          | None -> fallback
+        in
         Ok
-          ({ user_id; channel_id; message_id; guild_id; answer_id; poll }
+          ({
+             user_id;
+             channel_id;
+             message_id;
+             guild_id;
+             answer_id;
+             answer;
+             poll;
+           }
             : Event_payload.Message_poll_vote.t)
       with
       | Type_error (msg, _) -> Error msg

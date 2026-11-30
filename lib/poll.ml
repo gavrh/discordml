@@ -10,10 +10,22 @@ module type Poll = sig
   end
 
   module Answer : sig
+    module Partial : sig
+      type t = { answer_id : int option; media : Media.t option }
+
+      val answer_id : t -> int option
+      val media : t -> Media.t option
+      val pp : Format.formatter -> t -> unit
+      val equal : t -> t -> bool
+      val show : t -> string
+      val of_yojson : Yojson.Safe.t -> (t, string) result
+    end
+
     type t = { answer_id : int; media : Media.t }
 
     val answer_id : t -> int
     val media : t -> Media.t
+    val partial : t -> Partial.t
     val pp : Format.formatter -> t -> unit
     val equal : t -> t -> bool
     val of_yojson : Yojson.Safe.t -> (t, string) result
@@ -101,10 +113,39 @@ include (
     end
 
     module Answer = struct
+      module Partial = struct
+        type t = { answer_id : int option; media : Media.t option }
+        [@@deriving show, eq]
+
+        let answer_id (t : t) : int option = t.answer_id
+        let media (t : t) : Media.t option = t.media
+
+        let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+          let open Yojson.Safe.Util in
+          try
+            let media =
+              match json |> member "poll_media" with
+              | `Null -> None
+              | media -> (
+                  match Media.of_yojson media with
+                  | Ok media -> Some media
+                  | Error msg -> raise (Failure msg))
+            in
+            Ok
+              { answer_id = json |> member "answer_id" |> to_int_option; media }
+          with
+          | Type_error (msg, _) -> Error msg
+          | Undefined (msg, _) -> Error msg
+          | Failure msg -> Error msg
+      end
+
       type t = { answer_id : int; media : Media.t } [@@deriving show, eq]
 
       let answer_id (t : t) : int = t.answer_id
       let media (t : t) : Media.t = t.media
+
+      let partial (t : t) : Partial.t =
+        { Partial.answer_id = Some t.answer_id; media = Some t.media }
 
       let of_yojson (json : Yojson.Safe.t) : (t, string) result =
         let open Yojson.Safe.Util in

@@ -131,14 +131,20 @@ let test_reaction_event_payload () =
   let payload =
     {
       Event_payload.Message_reaction.reaction;
+      reaction_partial = Reaction.partial reaction;
       user_id = "u";
       user = None;
+      user_partial = None;
       details = { Event_payload.Reaction_details.burst = true; type_ = 1 };
     }
   in
   check_string "reaction event user_id"
     (Event_payload.Message_reaction.user_id payload)
     "u";
+  check_int "reaction event partial count"
+    (Reaction.Partial.count
+       (Event_payload.Message_reaction.reaction_partial payload))
+    3;
   check_string "reaction event emoji"
     (Reaction.emoji_identifier
        (Event_payload.Message_reaction.reaction payload))
