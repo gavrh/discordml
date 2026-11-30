@@ -9,6 +9,8 @@
   test_client_application
   test_rest_payloads
   test_voice
+  test_collection
+  test_partials
   test_live)
  (libraries discord discord_private yojson uri eio eio_main)
  (deps

@@ -34,6 +34,28 @@ end
 module type Reaction = sig
   type t
 
+  module Partial : sig
+    type t = {
+      emoji : Emoji.t;
+      count : int;
+      me : bool;
+      count_details : Count_details.t;
+      burst_colors : string list;
+      me_burst : bool;
+    }
+
+    val emoji : t -> Emoji.t
+    val count : t -> int
+    val me : t -> bool
+    val count_details : t -> Count_details.t
+    val burst_colors : t -> string list
+    val me_burst : t -> bool
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val show : t -> string
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   val channel_id : t -> string
   val message_id : t -> string
   val emoji : t -> Emoji.t
@@ -61,6 +83,7 @@ module type Reaction = sig
     Yojson.Safe.t ->
     (t, string) result
 
+  val partial : t -> Partial.t
   val pp : Format.formatter -> t -> unit
   val show : t -> string
   val add_me : Rest.t -> t -> unit
@@ -115,42 +138,92 @@ include (
           List.filter_map (function `String s -> Some s | _ -> None) l
       | _ -> []
 
+    module Partial = struct
+      type t = {
+        emoji : Emoji.t;
+        count : int;
+        me : bool;
+        count_details : Count_details.t;
+        burst_colors : string list;
+        me_burst : bool;
+      }
+      [@@deriving show, eq]
+
+      let emoji (r : t) : Emoji.t = r.emoji
+      let count (r : t) : int = r.count
+      let me (r : t) : bool = r.me
+      let count_details (r : t) : Count_details.t = r.count_details
+      let burst_colors (r : t) : string list = r.burst_colors
+      let me_burst (r : t) : bool = r.me_burst
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let emoji =
+            match Emoji.of_yojson (json |> member "emoji") with
+            | Ok emoji -> emoji
+            | Error msg -> raise (Failure msg)
+          in
+          let count_details =
+            match json |> member "count_details" with
+            | `Null -> { Count_details.burst = 0; normal = 0 }
+            | c -> (
+                match Count_details.of_yojson c with
+                | Ok details -> details
+                | Error msg -> raise (Failure msg))
+          in
+          Ok
+            {
+              emoji;
+              count =
+                json |> member "count" |> to_int_option
+                |> Option.value ~default:0;
+              me =
+                json |> member "me" |> to_bool_option
+                |> Option.value ~default:false;
+              count_details;
+              burst_colors = string_list (json |> member "burst_colors");
+              me_burst =
+                json |> member "me_burst" |> to_bool_option
+                |> Option.value ~default:false;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+    end
+
     let of_yojson ~(channel_id : string) ~(message_id : string)
         (json : Yojson.Safe.t) : (t, string) result =
-      let open Yojson.Safe.Util in
-      try
-        let emoji =
-          match Emoji.of_yojson (json |> member "emoji") with
-          | Ok emoji -> emoji
-          | Error msg -> raise (Failure msg)
-        in
-        let count_details =
-          match json |> member "count_details" with
-          | `Null -> { Count_details.burst = 0; normal = 0 }
-          | c -> (
-              match Count_details.of_yojson c with
-              | Ok details -> details
-              | Error msg -> raise (Failure msg))
-        in
-        Ok
-          {
-            channel_id;
-            message_id;
-            emoji;
-            count = json |> member "count" |> to_int;
-            me =
-              json |> member "me" |> to_bool_option
-              |> Option.value ~default:false;
-            count_details;
-            burst_colors = string_list (json |> member "burst_colors");
-            me_burst =
-              json |> member "me_burst" |> to_bool_option
-              |> Option.value ~default:false;
-          }
-      with
-      | Type_error (msg, _) -> Error msg
-      | Undefined (msg, _) -> Error msg
-      | Failure msg -> Error msg
+      match Partial.of_yojson json with
+      | Error msg -> Error msg
+      | Ok partial -> (
+          let open Yojson.Safe.Util in
+          try
+            Ok
+              {
+                channel_id;
+                message_id;
+                emoji = Partial.emoji partial;
+                count = json |> member "count" |> to_int;
+                me = Partial.me partial;
+                count_details = Partial.count_details partial;
+                burst_colors = Partial.burst_colors partial;
+                me_burst = Partial.me_burst partial;
+              }
+          with
+          | Type_error (msg, _) -> Error msg
+          | Undefined (msg, _) -> Error msg)
+
+    let partial (r : t) : Partial.t =
+      {
+        Partial.emoji = r.emoji;
+        count = r.count;
+        me = r.me;
+        count_details = r.count_details;
+        burst_colors = r.burst_colors;
+        me_burst = r.me_burst;
+      }
 
     let message_path (r : t) : string =
       "/channels/" ^ r.channel_id ^ "/messages/" ^ r.message_id

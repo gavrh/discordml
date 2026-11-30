@@ -29,6 +29,28 @@ module type User = sig
     val of_yojson : Yojson.Safe.t -> (t, string) result
   end
 
+  module Partial : sig
+    type t = {
+      id : string;
+      username : string option;
+      global_name : string option;
+      discriminator : string option;
+      avatar : string option;
+      bot : bool option;
+    }
+
+    val id : t -> string
+    val username : t -> string option
+    val global_name : t -> string option
+    val discriminator : t -> string option
+    val avatar : t -> string option
+    val bot : t -> bool option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val show : t -> string
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   module Guild_member : sig
     type t = {
       nick : string option;
@@ -120,6 +142,41 @@ include (
             (function `String value -> Some value | _ -> None)
             values
       | _ -> []
+
+    module Partial = struct
+      type t = {
+        id : string;
+        username : string option;
+        global_name : string option;
+        discriminator : string option;
+        avatar : string option;
+        bot : bool option;
+      }
+      [@@deriving show, eq]
+
+      let id (u : t) : string = u.id
+      let username (u : t) : string option = u.username
+      let global_name (u : t) : string option = u.global_name
+      let discriminator (u : t) : string option = u.discriminator
+      let avatar (u : t) : string option = u.avatar
+      let bot (u : t) : bool option = u.bot
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              id = json |> member "id" |> to_string;
+              username = json |> member "username" |> to_string_option;
+              global_name = json |> member "global_name" |> to_string_option;
+              discriminator = json |> member "discriminator" |> to_string_option;
+              avatar = json |> member "avatar" |> to_string_option;
+              bot = json |> member "bot" |> to_bool_option;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
 
     module Guild = struct
       type t = {
