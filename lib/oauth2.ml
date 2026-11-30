@@ -213,8 +213,6 @@ include (
         Rest.request rest ~authorization:""
           ~content_type:"application/x-www-form-urlencoded" ~body Rest.Post path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let exchange_code (rest : Rest.t) ~(client_id : string)
@@ -246,8 +244,6 @@ include (
         Rest.request rest ~authorization:("Bearer " ^ access_token) Rest.Get
           path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       match Authorization.of_yojson (Yojson.Safe.from_string resp) with
       | Ok authorization -> authorization
       | Error msg -> failwith (path ^ ": " ^ msg)
@@ -263,11 +259,9 @@ include (
         @ [ ("client_id", client_id); ("client_secret", client_secret) ]
       in
       let body = form_body params in
-      let code, resp =
-        Rest.request rest ~authorization:""
-          ~content_type:"application/x-www-form-urlencoded" ~body Rest.Post path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~authorization:""
+           ~content_type:"application/x-www-form-urlencoded" ~body Rest.Post
+           path)
   end :
     Oauth2)

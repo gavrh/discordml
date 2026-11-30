@@ -130,15 +130,11 @@ include (
     let list (rest : Rest.t) ~(guild_id : string) : t list =
       let path = "/guilds/" ^ guild_id ^ "/templates" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let fetch (rest : Rest.t) (code : string) : t =
       let path = "/guilds/templates/" ^ code in
       let status, resp = Rest.request rest Rest.Get path in
-      if status < 200 || status >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path status resp);
       decode path resp
 
     let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
@@ -156,15 +152,11 @@ include (
         |> Yojson.Safe.to_string
       in
       let status, resp = Rest.request rest ~body Rest.Post path in
-      if status < 200 || status >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path status resp);
       decode path resp
 
     let sync (rest : Rest.t) ~(guild_id : string) ~(code : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/templates/" ^ code in
       let status, resp = Rest.request rest Rest.Put path in
-      if status < 200 || status >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path status resp);
       decode path resp
 
     let edit (rest : Rest.t) ~(guild_id : string) ~(code : string) ?name
@@ -181,15 +173,11 @@ include (
         |> Yojson.Safe.to_string
       in
       let status, resp = Rest.request rest ~body Rest.Patch path in
-      if status < 200 || status >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path status resp);
       decode path resp
 
     let delete (rest : Rest.t) ~(guild_id : string) ~(code : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/templates/" ^ code in
       let status, resp = Rest.request rest Rest.Delete path in
-      if status < 200 || status >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path status resp);
       decode path resp
   end :
     Guild_template)

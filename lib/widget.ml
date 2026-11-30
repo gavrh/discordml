@@ -166,8 +166,6 @@ include (
     let fetch_settings (rest : Rest.t) ~(guild_id : string) : settings =
       let path = "/guilds/" ^ guild_id ^ "/widget" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_settings path resp
 
     let edit_settings (rest : Rest.t) ~(guild_id : string) ?enabled
@@ -188,15 +186,11 @@ include (
         `Assoc (enabled_fields @ channel_fields) |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode_settings path resp
 
     let fetch (rest : Rest.t) ~(guild_id : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/widget.json" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let image_url ~(guild_id : string) ?style () : string =

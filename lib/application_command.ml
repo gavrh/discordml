@@ -888,16 +888,12 @@ include (
         ?(guild_id : string option) () : t list =
       let path = commands_path ~application_id ~guild_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let fetch (rest : Rest.t) ~(application_id : string) ~(command_id : string)
         ?(guild_id : string option) () : t =
       let path = commands_path ~application_id ~guild_id ^ "/" ^ command_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let create (rest : Rest.t) ~(application_id : string)
@@ -905,8 +901,6 @@ include (
       let path = commands_path ~application_id ~guild_id in
       let body = registration_payload command |> Yojson.Safe.to_string in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let edit (rest : Rest.t) ~(application_id : string) ~(command_id : string)
@@ -917,16 +911,12 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete (rest : Rest.t) ~(application_id : string) ~(command_id : string)
         ?(guild_id : string option) () : unit =
       let path = commands_path ~application_id ~guild_id ^ "/" ^ command_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let bulk_overwrite (rest : Rest.t) ~(application_id : string)
         ?(guild_id : string option) (commands : t list) : t list =
@@ -935,8 +925,6 @@ include (
         `List (List.map registration_payload commands) |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let guild_permissions_path ~(application_id : string) ~(guild_id : string) :
@@ -967,8 +955,6 @@ include (
         ~(guild_id : string) : Permissions.t list =
       let path = guild_permissions_path ~application_id ~guild_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_permissions_list path resp
 
     let set_guild_permissions (rest : Rest.t) ~(application_id : string)
@@ -980,8 +966,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
       decode_permissions_list path resp
 
     let fetch_permissions (rest : Rest.t) ~(application_id : string)
@@ -990,8 +974,6 @@ include (
         command_permissions_path ~application_id ~guild_id ~command_id
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_permissions path resp
 
     let set_permissions (rest : Rest.t) ~(application_id : string)
@@ -1009,8 +991,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
       decode_permissions path resp
   end :
     Application_command)

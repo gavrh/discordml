@@ -202,15 +202,11 @@ include (
     let list (rest : Rest.t) ~(guild_id : string) : t list =
       let path = "/guilds/" ^ guild_id ^ "/integrations" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let delete (rest : Rest.t) ~(guild_id : string) ~(integration_id : string) :
         unit =
       let path = "/guilds/" ^ guild_id ^ "/integrations/" ^ integration_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
   end :
     Integration)

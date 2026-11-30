@@ -109,7 +109,7 @@ module type Message = sig
   val show : t -> string
   val fetch : Rest.t -> channel_id:string -> message_id:string -> t
   val reply : Rest.t -> t -> ?nonce:string -> string -> unit
-  val reply_file : Rest.t -> t -> Attachment.Upload.t -> unit
+  val reply_file : Rest.t -> t -> ?timeout:float -> Attachment.Upload.t -> unit
 
   val send_files :
     Rest.t ->
@@ -120,6 +120,7 @@ module type Message = sig
     ?embeds:Embed.t list ->
     ?components:Component.t list ->
     ?allowed_mentions:allowed_mentions ->
+    ?timeout:float ->
     Attachment.Upload.t list ->
     t
 
@@ -132,6 +133,7 @@ module type Message = sig
     ?embeds:Embed.t list ->
     ?components:Component.t list ->
     ?allowed_mentions:allowed_mentions ->
+    ?timeout:float ->
     Attachment.Upload.t list ->
     t
 
@@ -698,28 +700,22 @@ include (
         =
       let path = "/channels/" ^ channel_id ^ "/messages/" ^ message_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let reply (rest : Rest.t) (m : t) ?nonce (content : string) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/messages" in
       let body = message_body ~content ?nonce ~reply_to:m.id [] in
-      let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body Rest.Post path)
 
-    let reply_file (rest : Rest.t) (m : t) (upload : Attachment.Upload.t) : unit
-        =
+    let reply_file (rest : Rest.t) (m : t) ?timeout
+        (upload : Attachment.Upload.t) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/messages" in
       let body = message_body ~reply_to:m.id [ upload ] in
       let files = file_parts [ upload ] in
-      let code, resp = Rest.request rest ~body ~files Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body ~files ?timeout Rest.Post path)
 
     let send_files (rest : Rest.t) (channel : Channel.t) ?content ?nonce ?tts
-        ?embeds ?components ?allowed_mentions
+        ?embeds ?components ?allowed_mentions ?timeout
         (uploads : Attachment.Upload.t list) : t =
       let path = "/channels/" ^ Channel.id channel ^ "/messages" in
       let body =
@@ -727,24 +723,23 @@ include (
           uploads
       in
       let code, resp =
-        Rest.request rest ~body ~files:(file_parts uploads) Rest.Post path
+        Rest.request rest ~body ~files:(file_parts uploads) ?timeout Rest.Post
+          path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let reply_files (rest : Rest.t) (m : t) ?content ?nonce ?tts ?embeds
-        ?components ?allowed_mentions (uploads : Attachment.Upload.t list) : t =
+        ?components ?allowed_mentions ?timeout
+        (uploads : Attachment.Upload.t list) : t =
       let path = "/channels/" ^ m.channel_id ^ "/messages" in
       let body =
         message_body ?content ?nonce ?tts ?embeds ?components ?allowed_mentions
           ~reply_to:m.id uploads
       in
       let code, resp =
-        Rest.request rest ~body ~files:(file_parts uploads) Rest.Post path
+        Rest.request rest ~body ~files:(file_parts uploads) ?timeout Rest.Post
+          path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let edit (rest : Rest.t) (m : t) (content : string) : unit =
@@ -752,9 +747,7 @@ include (
       let body =
         `Assoc [ ("content", `String content) ] |> Yojson.Safe.to_string
       in
-      let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body Rest.Patch path)
 
     let attachment_edit_json (attachment : Attachment.t) : Yojson.Safe.t option
         =
@@ -798,15 +791,11 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete (rest : Rest.t) (m : t) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/messages/" ^ m.id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let bulk_delete (rest : Rest.t) ~(channel_id : string)
         (message_ids : string list) : unit =
@@ -818,17 +807,13 @@ include (
           [ ("messages", `List (List.map (fun id -> `String id) message_ids)) ]
         |> Yojson.Safe.to_string
       in
-      let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body Rest.Post path)
 
     let crosspost (rest : Rest.t) (m : t) : t =
       let path =
         "/channels/" ^ m.channel_id ^ "/messages/" ^ m.id ^ "/crosspost"
       in
       let code, resp = Rest.request rest Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let pins (rest : Rest.t) ~(channel_id : string) ?before ?limit () : t list =
@@ -841,21 +826,15 @@ include (
       in
       let path = P_query.path ("/channels/" ^ channel_id ^ "/pins") params in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let pin (rest : Rest.t) (m : t) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/pins/" ^ m.id in
-      let code, resp = Rest.request rest Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Put path)
 
     let unpin (rest : Rest.t) (m : t) : unit =
       let path = "/channels/" ^ m.channel_id ^ "/pins/" ^ m.id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let list (rest : Rest.t) ~channel_id ?before ?after ?around ?limit () :
         t list =
@@ -872,8 +851,6 @@ include (
         P_query.path ("/channels/" ^ channel_id ^ "/messages") params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
   end :
     Message)

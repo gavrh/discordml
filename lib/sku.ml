@@ -80,8 +80,6 @@ include (
     let list (rest : Rest.t) ~(application_id : string) : t list =
       let path = "/applications/" ^ application_id ^ "/skus" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
   end :
     Sku)

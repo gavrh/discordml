@@ -318,15 +318,11 @@ include (
     let fetch (rest : Rest.t) (id : string) : t =
       let path = "/users/" ^ id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let fetch_self (rest : Rest.t) : t =
       let path = "/users/@me" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let optional_nullable_string (key : string) (value : string option option) :
@@ -348,8 +344,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let list_guilds (rest : Rest.t) ?before ?after ?limit ?shard ?with_counts ()
@@ -370,8 +364,6 @@ include (
       in
       let path = P_query.path "/users/@me/guilds" params in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       Yojson.Safe.from_string resp
       |> Yojson.Safe.Util.to_list
       |> List.map (fun json ->
@@ -383,16 +375,12 @@ include (
         =
       let path = "/users/@me/guilds/" ^ guild_id ^ "/member" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       match Guild_member.of_yojson (Yojson.Safe.from_string resp) with
       | Ok member -> member
       | Error msg -> failwith (path ^ ": " ^ msg)
 
     let leave_guild (rest : Rest.t) ~(guild_id : string) : unit =
       let path = "/users/@me/guilds/" ^ guild_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
   end :
     User)

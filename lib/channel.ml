@@ -206,7 +206,7 @@ module type Channel = sig
   val with_last_message_id : t -> string -> t
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val send : Rest.t -> t -> ?nonce:string -> string -> unit
-  val send_file : Rest.t -> t -> Attachment.Upload.t -> unit
+  val send_file : Rest.t -> t -> ?timeout:float -> Attachment.Upload.t -> unit
   val fetch : Rest.t -> string -> t
   val list : Rest.t -> guild_id:string -> t list
 
@@ -915,12 +915,10 @@ include (
           | None -> []))
         |> Yojson.Safe.to_string
       in
-      let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body Rest.Post path)
 
-    let send_file (rest : Rest.t) (c : t) (upload : Attachment.Upload.t) : unit
-        =
+    let send_file (rest : Rest.t) (c : t) ?timeout
+        (upload : Attachment.Upload.t) : unit =
       let path = "/channels/" ^ (common_of c).id ^ "/messages" in
       let body =
         `Assoc
@@ -936,15 +934,11 @@ include (
             Attachment.Upload.content_type upload );
         ]
       in
-      let code, resp = Rest.request rest ~body ~files Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body ~files ?timeout Rest.Post path)
 
     let fetch (rest : Rest.t) (id : string) : t =
       let path = "/channels/" ^ id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let thread_list_of_yojson (json : Yojson.Safe.t) : thread_list =
@@ -1044,8 +1038,6 @@ include (
     let list (rest : Rest.t) ~(guild_id : string) : t list =
       let path = "/guilds/" ^ guild_id ^ "/channels" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       Yojson.Safe.from_string resp
       |> Yojson.Safe.Util.to_list
       |> List.map (fun json ->
@@ -1117,8 +1109,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Post path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let edit_payload ?name ?type_ ?position ?topic ?nsfw ?rate_limit_per_user
@@ -1194,8 +1184,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let position_update_to_yojson (update : position_update) : Yojson.Safe.t =
@@ -1218,19 +1206,14 @@ include (
         (updates : position_update list) ?reason () : unit =
       let path = "/guilds/" ^ guild_id ^ "/channels" in
       let body = positions_payload updates |> Yojson.Safe.to_string in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch
+           path)
 
     let delete_request (rest : Rest.t) (c : t) ?reason () : unit =
       let path = "/channels/" ^ (common_of c).id in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) Rest.Delete path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~headers:(reason_headers reason) Rest.Delete path)
 
     let delete (rest : Rest.t) (c : t) : unit = delete_request rest c ()
 
@@ -1253,8 +1236,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let create_overwrite (rest : Rest.t) (c : t) (overwrite : Overwrite.t) : t =
@@ -1268,15 +1249,11 @@ include (
       let path =
         "/channels/" ^ (common_of c).id ^ "/permissions/" ^ overwrite_id
       in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let trigger_typing (rest : Rest.t) (c : t) : unit =
       let path = "/channels/" ^ (common_of c).id ^ "/typing" in
-      let code, resp = Rest.request rest Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Post path)
 
     let create_dm (rest : Rest.t) ~(recipient_id : string) : t =
       let path = "/users/@me/channels" in
@@ -1285,8 +1262,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let create_group_dm (rest : Rest.t) ~(access_tokens : string list) : t =
@@ -1296,8 +1271,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let add_group_dm_recipient (rest : Rest.t) ~(channel_id : string)
@@ -1307,16 +1280,12 @@ include (
         `Assoc [ ("access_token", `String access_token) ]
         |> Yojson.Safe.to_string
       in
-      let code, resp = Rest.request rest ~body Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body Rest.Put path)
 
     let remove_group_dm_recipient (rest : Rest.t) ~(channel_id : string)
         ~(user_id : string) : unit =
       let path = "/channels/" ^ channel_id ^ "/recipients/" ^ user_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let start_thread_from_message (rest : Rest.t) ~(channel_id : string)
         ~(message_id : string) ~(name : string) ?auto_archive_duration
@@ -1337,8 +1306,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let start_thread (rest : Rest.t) ~(channel_id : string) ~(name : string)
@@ -1359,41 +1326,29 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let join_thread (rest : Rest.t) ~(channel_id : string) : unit =
       let path = "/channels/" ^ channel_id ^ "/thread-members/@me" in
-      let code, resp = Rest.request rest Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Put path)
 
     let leave_thread (rest : Rest.t) ~(channel_id : string) : unit =
       let path = "/channels/" ^ channel_id ^ "/thread-members/@me" in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let add_thread_member (rest : Rest.t) ~(channel_id : string)
         ~(user_id : string) : unit =
       let path = "/channels/" ^ channel_id ^ "/thread-members/" ^ user_id in
-      let code, resp = Rest.request rest Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Put path)
 
     let remove_thread_member (rest : Rest.t) ~(channel_id : string)
         ~(user_id : string) : unit =
       let path = "/channels/" ^ channel_id ^ "/thread-members/" ^ user_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let list_active_threads (rest : Rest.t) ~(guild_id : string) : thread_list =
       let path = "/guilds/" ^ guild_id ^ "/threads/active" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       thread_list_of_yojson (Yojson.Safe.from_string resp)
 
     let list_archived_threads (rest : Rest.t) ~(channel_id : string)
@@ -1411,8 +1366,6 @@ include (
           params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       thread_list_of_yojson (Yojson.Safe.from_string resp)
 
     let list_public_archived_threads (rest : Rest.t) ~(channel_id : string)
@@ -1441,8 +1394,6 @@ include (
         P_query.path ("/channels/" ^ channel_id ^ "/thread-members") params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       thread_member_list_of_yojson path resp
 
     let fetch_thread_member (rest : Rest.t) ~(channel_id : string)
@@ -1458,8 +1409,6 @@ include (
           params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       thread_member_of_yojson path resp
   end :
     Channel)

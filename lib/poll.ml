@@ -306,8 +306,6 @@ include (
           params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       Yojson.Safe.from_string resp
       |> Yojson.Safe.Util.to_list
       |> List.map (fun user_json ->
@@ -320,8 +318,6 @@ include (
       let path =
         "/channels/" ^ channel_id ^ "/polls/" ^ message_id ^ "/expire"
       in
-      let code, resp = Rest.request rest Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Post path)
   end :
     Poll)

@@ -147,8 +147,6 @@ include (
     let fetch (rest : Rest.t) ~(guild_id : string) ~(user_id : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/voice-states/" ^ user_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let edit (rest : Rest.t) ~(guild_id : string) ~(user_id : string)
@@ -157,9 +155,7 @@ include (
       let body =
         edit_payload ?channel_id ?suppress () |> Yojson.Safe.to_string
       in
-      let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body Rest.Patch path)
 
     let edit_current (rest : Rest.t) ~(guild_id : string) ?channel_id ?suppress
         () : unit =
@@ -167,8 +163,6 @@ include (
       let body =
         edit_payload ?channel_id ?suppress () |> Yojson.Safe.to_string
       in
-      let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~body Rest.Patch path)
   end :
     Voice_state)

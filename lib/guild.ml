@@ -741,8 +741,6 @@ include (
     let fetch (rest : Rest.t) (id : string) : t =
       let path = "/guilds/" ^ id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let decode_list (path : string) (resp : string)
@@ -829,8 +827,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let invites (rest : Rest.t) ~(guild_id : string) ?with_counts
@@ -849,16 +845,12 @@ include (
       in
       let path = P_query.path ("/guilds/" ^ guild_id ^ "/invites") params in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp Invite.of_yojson
 
     let fetch_member_verification (rest : Rest.t) ~(guild_id : string) :
         member_verification =
       let path = "/guilds/" ^ guild_id ^ "/member-verification" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       match member_verification_of_yojson (Yojson.Safe.from_string resp) with
       | Ok verification -> verification
       | Error msg -> failwith (path ^ ": " ^ msg)
@@ -907,8 +899,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       match member_verification_of_yojson (Yojson.Safe.from_string resp) with
       | Ok verification -> verification
       | Error msg -> failwith (path ^ ": " ^ msg)
@@ -916,8 +906,6 @@ include (
     let fetch_vanity_url (rest : Rest.t) ~(guild_id : string) : vanity =
       let path = "/guilds/" ^ guild_id ^ "/vanity-url" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       match vanity_of_yojson (Yojson.Safe.from_string resp) with
       | Ok vanity -> vanity
       | Error msg -> failwith (path ^ ": " ^ msg)
@@ -925,8 +913,6 @@ include (
     let voice_regions (rest : Rest.t) ~(guild_id : string) : voice_region list =
       let path = "/guilds/" ^ guild_id ^ "/regions" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp voice_region_of_yojson
   end :
     Guild)

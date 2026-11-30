@@ -233,27 +233,19 @@ include (
 
     let add_me (rest : Rest.t) (r : t) : unit =
       let path = reaction_path r ^ "/@me" in
-      let code, resp = Rest.request rest Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Put path)
 
     let remove_me (rest : Rest.t) (r : t) : unit =
       let path = reaction_path r ^ "/@me" in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let remove_emoji (rest : Rest.t) (r : t) : unit =
       let path = reaction_path r in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let remove_all (rest : Rest.t) (r : t) : unit =
       let path = message_path r ^ "/reactions" in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let users (rest : Rest.t) (r : t) ?after ?limit () : User.t list =
       let params =
@@ -265,8 +257,6 @@ include (
       in
       let path = P_query.path (reaction_path r) params in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       let json = Yojson.Safe.from_string resp in
       Yojson.Safe.Util.to_list json
       |> List.map (fun user_json ->
@@ -276,8 +266,6 @@ include (
 
     let remove_user (rest : Rest.t) (r : t) (user_id : string) : unit =
       let path = reaction_path r ^ "/" ^ user_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
   end :
     Reaction)

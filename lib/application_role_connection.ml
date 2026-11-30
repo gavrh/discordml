@@ -195,8 +195,6 @@ include (
         "/applications/" ^ application_id ^ "/role-connections/metadata"
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let update (rest : Rest.t) ~(application_id : string) (metadata : t list) :
@@ -206,8 +204,6 @@ include (
       in
       let body = `List (List.map to_yojson metadata) |> Yojson.Safe.to_string in
       let code, resp = Rest.request rest ~body Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
       decode_list path resp
   end :
     Application_role_connection)

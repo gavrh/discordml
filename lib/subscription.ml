@@ -123,16 +123,12 @@ include (
       in
       let path = P_query.path ("/skus/" ^ sku_id ^ "/subscriptions") params in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let fetch (rest : Rest.t) ~(sku_id : string) ~(subscription_id : string) : t
         =
       let path = "/skus/" ^ sku_id ^ "/subscriptions/" ^ subscription_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
   end :
     Subscription)

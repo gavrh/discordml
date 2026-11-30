@@ -198,8 +198,6 @@ include (
     let fetch (rest : Rest.t) ~(guild_id : string) ~(user_id : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/members/" ^ user_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let decode_list (path : string) (resp : string) : t list =
@@ -259,8 +257,6 @@ include (
       in
       let path = P_query.path ("/guilds/" ^ guild_id ^ "/members") params in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let search (rest : Rest.t) ~(guild_id : string) ~(query : string) ?limit ()
@@ -276,8 +272,6 @@ include (
         P_query.path ("/guilds/" ^ guild_id ^ "/members/search") params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let add (rest : Rest.t) ~(guild_id : string) ~(user_id : string)
@@ -288,8 +282,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Put path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp);
       if code = 204 || String.trim resp = "" then None
       else Some (decode path resp)
 
@@ -305,18 +297,13 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let kick (rest : Rest.t) ~(guild_id : string) ~(user_id : string) ?reason ()
         : unit =
       let path = "/guilds/" ^ guild_id ^ "/members/" ^ user_id in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) Rest.Delete path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~headers:(reason_headers reason) Rest.Delete path)
 
     let set_nick (rest : Rest.t) ~(guild_id : string) ?nick ?reason () : t =
       let path = "/guilds/" ^ guild_id ^ "/members/@me" in
@@ -324,8 +311,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let add_role (rest : Rest.t) ~(guild_id : string) ~(user_id : string)
@@ -333,22 +318,15 @@ include (
       let path =
         "/guilds/" ^ guild_id ^ "/members/" ^ user_id ^ "/roles/" ^ role_id
       in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) Rest.Put path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest ~headers:(reason_headers reason) Rest.Put path)
 
     let remove_role (rest : Rest.t) ~(guild_id : string) ~(user_id : string)
         ~(role_id : string) ?reason () : unit =
       let path =
         "/guilds/" ^ guild_id ^ "/members/" ^ user_id ^ "/roles/" ^ role_id
       in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) Rest.Delete path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~headers:(reason_headers reason) Rest.Delete path)
 
     let prune (rest : Rest.t) ~(guild_id : string) ?days ?include_roles ?reason
         () : int =
@@ -366,8 +344,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) Rest.Post path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       Yojson.Safe.from_string resp
       |> Yojson.Safe.Util.member "pruned"
       |> Yojson.Safe.Util.to_int_option |> Option.value ~default:0

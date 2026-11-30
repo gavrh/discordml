@@ -232,8 +232,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let fetch (rest : Rest.t) ~(guild_id : string) ~(event_id : string)
@@ -249,8 +247,6 @@ include (
           params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let list (rest : Rest.t) ~(guild_id : string) ?with_user_count () : t list =
@@ -263,8 +259,6 @@ include (
         P_query.path ("/guilds/" ^ guild_id ^ "/scheduled-events") params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let edit (rest : Rest.t) ~(guild_id : string) ~(event_id : string) ?name
@@ -292,16 +286,12 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete (rest : Rest.t) ~(guild_id : string) ~(event_id : string) : unit
         =
       let path = "/guilds/" ^ guild_id ^ "/scheduled-events/" ^ event_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let list_interested_users (rest : Rest.t) ~(guild_id : string)
         ~(event_id : string) ?with_member ?before ?after ?limit () : User.t list
@@ -323,8 +313,6 @@ include (
           params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       Yojson.Safe.from_string resp
       |> Yojson.Safe.Util.to_list
       |> List.map (fun json ->
