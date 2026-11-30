@@ -626,6 +626,7 @@ include (
               match a with
               | Some a -> Application.pp fmt a
               | None -> Format.pp_print_string fmt "None"]
+      application_fetch_started : bool Atomic.t; [@opaque]
       mutable rest : Rest.t option; [@opaque]
     }
     [@@deriving show]
@@ -3973,6 +3974,7 @@ include (
         interaction_dispatch_installed = Atomic.make false;
         user = None;
         application = None;
+        application_fetch_started = Atomic.make false;
         rest = None;
       }
 
@@ -4082,18 +4084,26 @@ include (
                       | Error _ -> ());
                       if c.ready_at = None then
                         c.ready_at <- Some (Unix.gettimeofday ());
-                      if c.application = None then
+                      if
+                        c.application = None
+                        && Atomic.compare_and_set c.application_fetch_started
+                             false true
+                      then
                         Eio.Fiber.fork ~sw (fun () ->
-                            try
-                              let application = Application.fetch rest in
-                              c.application <- Some application
-                            with
-                            | Eio.Cancel.Cancelled _ as exn -> raise exn
-                            | exn ->
-                                emit_log c.warn_handlers c
-                                  Event_payload.Log.Client
-                                  ("failed to fetch application: "
-                                 ^ Printexc.to_string exn))
+                            Fun.protect
+                              ~finally:(fun () ->
+                                Atomic.set c.application_fetch_started false)
+                              (fun () ->
+                                try
+                                  let application = Application.fetch rest in
+                                  c.application <- Some application
+                                with
+                                | Eio.Cancel.Cancelled _ as exn -> raise exn
+                                | exn ->
+                                    emit_log c.warn_handlers c
+                                      Event_payload.Log.Client
+                                      ("failed to fetch application: "
+                                     ^ Printexc.to_string exn)))
                   | _ -> ());
                   let unavailable =
                     json |> member "unavailable" |> to_bool_option
