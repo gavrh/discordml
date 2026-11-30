@@ -1022,7 +1022,27 @@ include (
       in
       log ()
 
-    let key_order_push (order : key_order) (key : string * string) : unit =
+    let key_order_compact (order : key_order)
+        (table : (string * string, 'a) Hashtbl.t) : unit =
+      let kept = Queue.create () in
+      let seen = Hashtbl.create 0 in
+      Queue.iter
+        (fun key ->
+          if Hashtbl.mem table key && not (Hashtbl.mem seen key) then begin
+            Hashtbl.replace seen key ();
+            Queue.push key kept
+          end)
+        order;
+      Queue.clear order;
+      Queue.transfer kept order
+
+    let key_order_slack = 32
+
+    let key_order_push (order : key_order)
+        (table : (string * string, 'a) Hashtbl.t) (key : string * string) : unit
+        =
+      if Queue.length order > Hashtbl.length table + key_order_slack then
+        key_order_compact order table;
       Queue.push key order
 
     let evict_table_locked (table : (string * string, 'a) Hashtbl.t)
@@ -1084,7 +1104,7 @@ include (
       Eio.Mutex.use_rw ~protect:true c.members_mutex (fun () ->
           let present = Hashtbl.mem c.members key in
           Hashtbl.replace c.members key m;
-          if not present then key_order_push c.member_order key;
+          if not present then key_order_push c.member_order c.members key;
           evict_table_locked c.members c.member_order
             (cache_options c).member_limit)
 
@@ -1098,7 +1118,7 @@ include (
       Eio.Mutex.use_rw ~protect:true c.presences_mutex (fun () ->
           let present = Hashtbl.mem c.presences key in
           Hashtbl.replace c.presences key p;
-          if not present then key_order_push c.presence_order key;
+          if not present then key_order_push c.presence_order c.presences key;
           evict_table_locked c.presences c.presence_order
             (cache_options c).presence_limit)
 
@@ -1164,7 +1184,7 @@ include (
       Eio.Mutex.use_rw ~protect:true c.reactions_mutex (fun () ->
           let present = Hashtbl.mem c.reactions key in
           Hashtbl.replace c.reactions key r;
-          if not present then key_order_push c.reaction_order key;
+          if not present then key_order_push c.reaction_order c.reactions key;
           evict_table_locked c.reactions c.reaction_order
             (cache_options c).reaction_limit)
 
@@ -1266,7 +1286,8 @@ include (
           Eio.Mutex.use_rw ~protect:true c.thread_members_mutex (fun () ->
               let present = Hashtbl.mem c.thread_members key in
               Hashtbl.replace c.thread_members key tm;
-              if not present then key_order_push c.thread_member_order key;
+              if not present then
+                key_order_push c.thread_member_order c.thread_members key;
               evict_table_locked c.thread_members c.thread_member_order
                 (cache_options c).thread_member_limit)
       | None -> ()
@@ -1324,7 +1345,8 @@ include (
       Eio.Mutex.use_rw ~protect:true c.voice_states_mutex (fun () ->
           let present = Hashtbl.mem c.voice_states key in
           Hashtbl.replace c.voice_states key v;
-          if not present then key_order_push c.voice_state_order key;
+          if not present then
+            key_order_push c.voice_state_order c.voice_states key;
           evict_table_locked c.voice_states c.voice_state_order
             (cache_options c).voice_state_limit)
 
