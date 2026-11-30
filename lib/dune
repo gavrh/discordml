@@ -11,6 +11,7 @@
   auto_moderation
   channel
   client
+  collection
   component
   embed
   emoji

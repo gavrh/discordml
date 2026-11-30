@@ -13,6 +13,20 @@ module type Client = sig
   type status = Presence.status = Online | Idle | Dnd | Invisible
   type activity = Presence.activity
 
+  type cache_options = {
+    message_limit : int;
+    member_limit : int option;
+    presence_limit : int option;
+    reaction_limit : int option;
+    thread_member_limit : int option;
+    voice_state_limit : int option;
+  }
+
+  val default_cache_options : cache_options
+  val cache_options : t -> cache_options
+  val set_cache_options : t -> cache_options -> unit
+  val update_cache_options : t -> (cache_options -> cache_options) -> unit
+  val sweep : t -> int
   val shard_id : shard_info -> int
   val shard_status : shard_info -> shard_status
   val shard_ping : shard_info -> float option
@@ -92,6 +106,7 @@ module type Client = sig
   val channels : t -> guild_id:string -> Channel.t list
   val members : t -> guild_id:string -> Member.t list
   val messages : t -> channel_id:string -> Message.t list
+  val cache_message : t -> Message.t -> unit
   val fetch_channel : t -> string -> Channel.t
   val fetch_guild : t -> string -> Guild.t
   val fetch_member : t -> guild_id:string -> user_id:string -> Member.t
@@ -419,6 +434,28 @@ include (
       stage_instance : Stage_instance.t option;
     }
 
+    type cache_options = {
+      message_limit : int;
+      member_limit : int option;
+      presence_limit : int option;
+      reaction_limit : int option;
+      thread_member_limit : int option;
+      voice_state_limit : int option;
+    }
+    [@@deriving show, eq]
+
+    let default_cache_options : cache_options =
+      {
+        message_limit = 200;
+        member_limit = None;
+        presence_limit = None;
+        reaction_limit = None;
+        thread_member_limit = None;
+        voice_state_limit = None;
+      }
+
+    type key_order = (string * string) Queue.t
+
     type collector = {
       matches : Interaction.t -> bool;
       promise : Interaction.t option Eio.Promise.t;
@@ -429,6 +466,7 @@ include (
       mutable token : string option;
           [@printer fun fmt _ -> Format.pp_print_string fmt "<redacted>"]
       intents : int;
+      mutable cache_options : cache_options; [@opaque]
       guilds : (string, Guild.t) Hashtbl.t;
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
@@ -441,10 +479,12 @@ include (
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
       members_mutex : Eio.Mutex.t; [@opaque]
+      member_order : key_order; [@opaque]
       presences : (string * string, Presence.t) Hashtbl.t;
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
       presences_mutex : Eio.Mutex.t; [@opaque]
+      presence_order : key_order; [@opaque]
       messages : (string * string, Message.t) Hashtbl.t;
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
@@ -462,10 +502,12 @@ include (
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
       reactions_mutex : Eio.Mutex.t; [@opaque]
+      reaction_order : key_order; [@opaque]
       thread_members : (string * string, Thread_member.t) Hashtbl.t;
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
       thread_members_mutex : Eio.Mutex.t; [@opaque]
+      thread_member_order : key_order; [@opaque]
       scheduled_events : (string * string, Guild_scheduled_event.t) Hashtbl.t;
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
@@ -490,6 +532,7 @@ include (
           [@printer
             fun fmt tbl -> Format.fprintf fmt "[ ...%d ]" (Hashtbl.length tbl)]
       voice_states_mutex : Eio.Mutex.t; [@opaque]
+      voice_state_order : key_order; [@opaque]
       voice_connections : (string, Voice.t) Hashtbl.t; [@opaque]
       voice_connections_mutex : Eio.Mutex.t; [@opaque]
       entitlements : (string, Entitlement.t) Hashtbl.t;
@@ -632,6 +675,7 @@ include (
     [@@deriving show]
 
     let token (c : t) : string option = c.token
+    let cache_options (c : t) : cache_options = c.cache_options
     let is_ready (c : t) : bool = c.ready_at <> None
     let ready_at (c : t) : float option = c.ready_at
     let ready_timestamp (c : t) : float option = c.ready_at
@@ -975,6 +1019,24 @@ include (
       in
       log ()
 
+    let key_order_push (order : key_order) (key : string * string) : unit =
+      Queue.push key order
+
+    let evict_table_locked (table : (string * string, 'a) Hashtbl.t)
+        (order : key_order) (limit : int option) : unit =
+      match limit with
+      | None -> ()
+      | Some limit ->
+          let limit = max 0 limit in
+          let rec evict () =
+            if Hashtbl.length table > limit && not (Queue.is_empty order) then begin
+              let key = Queue.pop order in
+              if Hashtbl.mem table key then Hashtbl.remove table key;
+              evict ()
+            end
+          in
+          evict ()
+
     let put_channel (c : t) (ch : Channel.t) : unit =
       Eio.Mutex.use_rw ~protect:true c.channels_mutex (fun () ->
           Hashtbl.replace c.channels (Channel.id ch) ch)
@@ -1015,8 +1077,13 @@ include (
 
     let put_member (c : t) (guild_id : string) (user_id : string) (m : Member.t)
         : unit =
+      let key = (guild_id, user_id) in
       Eio.Mutex.use_rw ~protect:true c.members_mutex (fun () ->
-          Hashtbl.replace c.members (guild_id, user_id) m)
+          let present = Hashtbl.mem c.members key in
+          Hashtbl.replace c.members key m;
+          if not present then key_order_push c.member_order key;
+          evict_table_locked c.members c.member_order
+            (cache_options c).member_limit)
 
     let remove_member (c : t) (guild_id : string) (user_id : string) : unit =
       Eio.Mutex.use_rw ~protect:true c.members_mutex (fun () ->
@@ -1024,10 +1091,13 @@ include (
 
     let put_presence (c : t) (guild_id : string) (user_id : string)
         (p : Presence.t) : unit =
+      let key = (guild_id, user_id) in
       Eio.Mutex.use_rw ~protect:true c.presences_mutex (fun () ->
-          Hashtbl.replace c.presences (guild_id, user_id) p)
-
-    let message_cache_limit = 200
+          let present = Hashtbl.mem c.presences key in
+          Hashtbl.replace c.presences key p;
+          if not present then key_order_push c.presence_order key;
+          evict_table_locked c.presences c.presence_order
+            (cache_options c).presence_limit)
 
     let remove_message_order (c : t) (channel_id : string) (message_id : string)
         : unit =
@@ -1059,7 +1129,8 @@ include (
             in
             Queue.push message_id order;
             let evicted = ref [] in
-            while Queue.length order > message_cache_limit do
+            let limit = max 0 (cache_options c).message_limit in
+            while Queue.length order > limit do
               let evicted_id = Queue.pop order in
               Hashtbl.remove c.messages (channel_id, evicted_id);
               evicted := evicted_id :: !evicted
@@ -1086,10 +1157,13 @@ include (
           Hashtbl.remove c.roles (guild_id, role_id))
 
     let put_reaction (c : t) (r : Reaction.t) : unit =
+      let key = (Reaction.message_id r, Reaction.emoji_identifier r) in
       Eio.Mutex.use_rw ~protect:true c.reactions_mutex (fun () ->
-          Hashtbl.replace c.reactions
-            (Reaction.message_id r, Reaction.emoji_identifier r)
-            r)
+          let present = Hashtbl.mem c.reactions key in
+          Hashtbl.replace c.reactions key r;
+          if not present then key_order_push c.reaction_order key;
+          evict_table_locked c.reactions c.reaction_order
+            (cache_options c).reaction_limit)
 
     let remove_reaction (c : t) ~(message_id : string) ~(emoji : string) : unit
         =
@@ -1102,6 +1176,59 @@ include (
             (fun (message_id, _) r ->
               if List.mem message_id message_ids then None else Some r)
             c.reactions)
+
+    let sweep_messages (c : t) (limit : int) : int =
+      let evicted =
+        Eio.Mutex.use_rw ~protect:true c.messages_mutex (fun () ->
+            let limit = max 0 limit in
+            let evicted = ref [] in
+            Hashtbl.iter
+              (fun channel_id order ->
+                while Queue.length order > limit do
+                  let message_id = Queue.pop order in
+                  if Hashtbl.mem c.messages (channel_id, message_id) then begin
+                    Hashtbl.remove c.messages (channel_id, message_id);
+                    evicted := message_id :: !evicted
+                  end
+                done)
+              c.message_order;
+            !evicted)
+      in
+      drop_reactions c evicted;
+      List.length evicted
+
+    let sweep_table (mutex : Eio.Mutex.t)
+        (table : (string * string, 'a) Hashtbl.t) (order : key_order)
+        (limit : int option) : int =
+      match limit with
+      | None -> 0
+      | Some limit ->
+          Eio.Mutex.use_rw ~protect:true mutex (fun () ->
+              let before = Hashtbl.length table in
+              evict_table_locked table order (Some limit);
+              before - Hashtbl.length table)
+
+    let sweep (c : t) : int =
+      let options = cache_options c in
+      sweep_messages c options.message_limit
+      + sweep_table c.members_mutex c.members c.member_order
+          options.member_limit
+      + sweep_table c.presences_mutex c.presences c.presence_order
+          options.presence_limit
+      + sweep_table c.reactions_mutex c.reactions c.reaction_order
+          options.reaction_limit
+      + sweep_table c.thread_members_mutex c.thread_members
+          c.thread_member_order options.thread_member_limit
+      + sweep_table c.voice_states_mutex c.voice_states c.voice_state_order
+          options.voice_state_limit
+
+    let set_cache_options (c : t) (options : cache_options) : unit =
+      c.cache_options <- options;
+      ignore (sweep c)
+
+    let update_cache_options (c : t) (f : cache_options -> cache_options) : unit
+        =
+      set_cache_options c (f (cache_options c))
 
     let reactions_for_message (c : t) (message_id : string) : Reaction.t list =
       Eio.Mutex.use_ro c.reactions_mutex (fun () ->
@@ -1132,8 +1259,13 @@ include (
         unit =
       match Thread_member.user_id tm with
       | Some user_id ->
+          let key = (thread_id, user_id) in
           Eio.Mutex.use_rw ~protect:true c.thread_members_mutex (fun () ->
-              Hashtbl.replace c.thread_members (thread_id, user_id) tm)
+              let present = Hashtbl.mem c.thread_members key in
+              Hashtbl.replace c.thread_members key tm;
+              if not present then key_order_push c.thread_member_order key;
+              evict_table_locked c.thread_members c.thread_member_order
+                (cache_options c).thread_member_limit)
       | None -> ()
 
     let remove_thread_member (c : t) (thread_id : string) (user_id : string) :
@@ -1185,8 +1317,13 @@ include (
 
     let put_voice_state (c : t) (guild_id : string) (user_id : string)
         (v : Voice_state.t) : unit =
+      let key = (guild_id, user_id) in
       Eio.Mutex.use_rw ~protect:true c.voice_states_mutex (fun () ->
-          Hashtbl.replace c.voice_states (guild_id, user_id) v)
+          let present = Hashtbl.mem c.voice_states key in
+          Hashtbl.replace c.voice_states key v;
+          if not present then key_order_push c.voice_state_order key;
+          evict_table_locked c.voice_states c.voice_state_order
+            (cache_options c).voice_state_limit)
 
     let put_entitlement (c : t) (e : Entitlement.t) : unit =
       Eio.Mutex.use_rw ~protect:true c.entitlements_mutex (fun () ->
@@ -3891,14 +4028,17 @@ include (
       {
         token = None;
         intents = i;
+        cache_options = default_cache_options;
         guilds = Hashtbl.create 0;
         guilds_mutex = Eio.Mutex.create ();
         channels = Hashtbl.create 0;
         channels_mutex = Eio.Mutex.create ();
         members = Hashtbl.create 0;
         members_mutex = Eio.Mutex.create ();
+        member_order = Queue.create ();
         presences = Hashtbl.create 0;
         presences_mutex = Eio.Mutex.create ();
+        presence_order = Queue.create ();
         messages = Hashtbl.create 0;
         messages_mutex = Eio.Mutex.create ();
         message_order = Hashtbl.create 0;
@@ -3908,8 +4048,10 @@ include (
         roles_mutex = Eio.Mutex.create ();
         reactions = Hashtbl.create 0;
         reactions_mutex = Eio.Mutex.create ();
+        reaction_order = Queue.create ();
         thread_members = Hashtbl.create 0;
         thread_members_mutex = Eio.Mutex.create ();
+        thread_member_order = Queue.create ();
         scheduled_events = Hashtbl.create 0;
         scheduled_events_mutex = Eio.Mutex.create ();
         stage_instances = Hashtbl.create 0;
@@ -3922,6 +4064,7 @@ include (
         unavailable_guilds_mutex = Eio.Mutex.create ();
         voice_states = Hashtbl.create 0;
         voice_states_mutex = Eio.Mutex.create ();
+        voice_state_order = Queue.create ();
         voice_connections = Hashtbl.create 0;
         voice_connections_mutex = Eio.Mutex.create ();
         entitlements = Hashtbl.create 0;
