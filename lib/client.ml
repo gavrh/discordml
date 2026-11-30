@@ -72,6 +72,16 @@ module type Client = sig
     t -> guild_id:string -> sound_id:string -> Soundboard_sound.t option
 
   val user : t -> User.t option
+  val application : t -> Application.t option
+  val fetch_application : t -> Application.t
+
+  val edit_self :
+    t ->
+    ?username:string ->
+    ?avatar:string option ->
+    ?banner:string option ->
+    unit ->
+    User.t
 
   val set_presence :
     t -> status:status -> ?activity:activity -> ?afk:bool -> unit -> unit
@@ -610,6 +620,12 @@ include (
               match u with
               | Some u -> Format.pp_print_string fmt (User.show u)
               | None -> Format.pp_print_string fmt "None"]
+      mutable application : Application.t option;
+          [@printer
+            fun fmt a ->
+              match a with
+              | Some a -> Application.pp fmt a
+              | None -> Format.pp_print_string fmt "None"]
       mutable rest : Rest.t option; [@opaque]
     }
     [@@deriving show]
@@ -842,9 +858,20 @@ include (
           Hashtbl.find_opt c.soundboard_sounds (guild_id, sound_id))
 
     let user (c : t) : User.t option = c.user
+    let application (c : t) : Application.t option = c.application
 
     let rest (c : t) : Rest.t =
       match c.rest with Some r -> r | None -> failwith "client: not started"
+
+    let fetch_application (c : t) : Application.t =
+      let application = Application.fetch (rest c) in
+      c.application <- Some application;
+      application
+
+    let edit_self (c : t) ?username ?avatar ?banner () : User.t =
+      let user = User.edit_self (rest c) ?username ?avatar ?banner () in
+      c.user <- Some user;
+      user
 
     let set_presence (c : t) ~(status : status) ?(activity : activity option)
         ?(afk = false) () : unit =
@@ -3945,6 +3972,7 @@ include (
         modal_handlers = Atomic.make (Hashtbl.create 0);
         interaction_dispatch_installed = Atomic.make false;
         user = None;
+        application = None;
         rest = None;
       }
 
@@ -4053,7 +4081,19 @@ include (
                       | Ok user -> c.user <- Some user
                       | Error _ -> ());
                       if c.ready_at = None then
-                        c.ready_at <- Some (Unix.gettimeofday ())
+                        c.ready_at <- Some (Unix.gettimeofday ());
+                      if c.application = None then
+                        Eio.Fiber.fork ~sw (fun () ->
+                            try
+                              let application = Application.fetch rest in
+                              c.application <- Some application
+                            with
+                            | Eio.Cancel.Cancelled _ as exn -> raise exn
+                            | exn ->
+                                emit_log c.warn_handlers c
+                                  Event_payload.Log.Client
+                                  ("failed to fetch application: "
+                                 ^ Printexc.to_string exn))
                   | _ -> ());
                   let unavailable =
                     json |> member "unavailable" |> to_bool_option

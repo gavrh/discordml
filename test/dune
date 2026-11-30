@@ -6,6 +6,7 @@
   test_models
   test_events
   test_presence
+  test_client_application
   test_rest_payloads
   test_voice
   test_live)
