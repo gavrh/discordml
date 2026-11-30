@@ -1,3 +1,7 @@
 (executable
  (name main)
  (libraries discord eio_main unix))
+
+(executable
+ (name shard_worker)
+ (libraries discord eio_main))
