@@ -10,6 +10,8 @@ module type Client = sig
     | Shard_reconnecting
 
   type shard_info
+  type status = Presence.status = Online | Idle | Dnd | Invisible
+  type activity = Presence.activity
 
   val shard_id : shard_info -> int
   val shard_status : shard_info -> shard_status
@@ -70,6 +72,21 @@ module type Client = sig
     t -> guild_id:string -> sound_id:string -> Soundboard_sound.t option
 
   val user : t -> User.t option
+  val application : t -> Application.t option
+  val fetch_application : t -> Application.t
+
+  val edit_self :
+    t ->
+    ?username:string ->
+    ?avatar:string option ->
+    ?banner:string option ->
+    unit ->
+    User.t
+
+  val set_presence :
+    t -> status:status -> ?activity:activity -> ?afk:bool -> unit -> unit
+
+  val clear_presence : t -> unit
   val rest : t -> Rest.t
   val guilds : t -> Guild.t list
   val channels : t -> guild_id:string -> Channel.t list
@@ -373,6 +390,9 @@ include (
       session_id : string option;
     }
 
+    type status = Presence.status = Online | Idle | Dnd | Invisible
+    type activity = Presence.activity
+
     let shard_id (info : shard_info) : int = info.id
     let shard_status (info : shard_info) : shard_status = info.status
     let shard_ping (info : shard_info) : float option = info.ping
@@ -600,6 +620,13 @@ include (
               match u with
               | Some u -> Format.pp_print_string fmt (User.show u)
               | None -> Format.pp_print_string fmt "None"]
+      mutable application : Application.t option;
+          [@printer
+            fun fmt a ->
+              match a with
+              | Some a -> Application.pp fmt a
+              | None -> Format.pp_print_string fmt "None"]
+      application_fetch_started : bool Atomic.t; [@opaque]
       mutable rest : Rest.t option; [@opaque]
     }
     [@@deriving show]
@@ -832,9 +859,41 @@ include (
           Hashtbl.find_opt c.soundboard_sounds (guild_id, sound_id))
 
     let user (c : t) : User.t option = c.user
+    let application (c : t) : Application.t option = c.application
 
     let rest (c : t) : Rest.t =
       match c.rest with Some r -> r | None -> failwith "client: not started"
+
+    let fetch_application (c : t) : Application.t =
+      let application = Application.fetch (rest c) in
+      c.application <- Some application;
+      application
+
+    let edit_self (c : t) ?username ?avatar ?banner () : User.t =
+      let user = User.edit_self (rest c) ?username ?avatar ?banner () in
+      c.user <- Some user;
+      user
+
+    let set_presence (c : t) ~(status : status) ?(activity : activity option)
+        ?(afk = false) () : unit =
+      if not (is_ready c) then failwith "client: not ready";
+      let activities =
+        match activity with
+        | Some activity -> [ Presence.activity_to_yojson activity ]
+        | None -> []
+      in
+      let status = Presence.status_to_string status in
+      let shards =
+        Eio.Mutex.use_ro c.shards_mutex (fun () ->
+            Hashtbl.fold (fun _ shard acc -> shard :: acc) c.shards [])
+      in
+      List.iter
+        (fun shard ->
+          Discord_private.P_shard.presence_update shard ~status ~activities ~afk
+            ~since:None)
+        shards
+
+    let clear_presence (c : t) : unit = set_presence c ~status:Online ()
 
     let compare_snowflake (a : string) (b : string) : int =
       let by_length = Int.compare (String.length a) (String.length b) in
@@ -3914,6 +3973,8 @@ include (
         modal_handlers = Atomic.make (Hashtbl.create 0);
         interaction_dispatch_installed = Atomic.make false;
         user = None;
+        application = None;
+        application_fetch_started = Atomic.make false;
         rest = None;
       }
 
@@ -4022,7 +4083,27 @@ include (
                       | Ok user -> c.user <- Some user
                       | Error _ -> ());
                       if c.ready_at = None then
-                        c.ready_at <- Some (Unix.gettimeofday ())
+                        c.ready_at <- Some (Unix.gettimeofday ());
+                      if
+                        c.application = None
+                        && Atomic.compare_and_set c.application_fetch_started
+                             false true
+                      then
+                        Eio.Fiber.fork ~sw (fun () ->
+                            Fun.protect
+                              ~finally:(fun () ->
+                                Atomic.set c.application_fetch_started false)
+                              (fun () ->
+                                try
+                                  let application = Application.fetch rest in
+                                  c.application <- Some application
+                                with
+                                | Eio.Cancel.Cancelled _ as exn -> raise exn
+                                | exn ->
+                                    emit_log c.warn_handlers c
+                                      Event_payload.Log.Client
+                                      ("failed to fetch application: "
+                                     ^ Printexc.to_string exn)))
                   | _ -> ());
                   let unavailable =
                     json |> member "unavailable" |> to_bool_option
