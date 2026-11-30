@@ -87,7 +87,18 @@ let test_worker_construction () =
   let config =
     {
       (config "ready") with
-      worker_args = [ "extra"; "value" ];
+      worker_args =
+        [
+          "extra";
+          "value";
+          "--shard-id";
+          "9";
+          "--shard-count";
+          "99";
+          "--shard-id=8";
+          "--shard-count=88";
+          "--shard-count";
+        ];
       worker_env =
         [
           ("CUSTOM", "yes");
@@ -207,13 +218,12 @@ let test_two_shards env =
   let manager =
     run_manager env config (fun manager events ->
         let clock = Eio.Stdenv.clock env in
-        check_event "shard 0 ready"
+        let ready = Hashtbl.create 2 in
+        check_event "both shards ready"
           (wait_event clock events (function
-            | Shard_ready { shard_id = 0 } -> true
-            | _ -> false));
-        check_event "shard 1 ready"
-          (wait_event clock events (function
-            | Shard_ready { shard_id = 1 } -> true
+            | Shard_ready { shard_id } when shard_id = 0 || shard_id = 1 ->
+                Hashtbl.replace ready shard_id ();
+                Hashtbl.length ready = 2
             | _ -> false));
         check_int "shard count" (List.length (shards manager)) 2;
         match broadcast manager (`Assoc [ ("ping", `Bool true) ]) with
@@ -249,20 +259,22 @@ let test_output_redaction env =
   let manager =
     run_manager env config (fun _ events ->
         let clock = Eio.Stdenv.clock env in
-        let find stream =
-          wait_event clock events (function
-            | Shard_output { shard_id = 0; stream = found; line } ->
-                found = stream && String.contains line '<'
-            | _ -> false)
-        in
-        (match find Stdout with
-        | Some (Shard_output { line; _ }) ->
+        let outputs = Hashtbl.create 2 in
+        check_event "stdout and stderr forwarded"
+          (wait_event clock events (function
+            | Shard_output { shard_id = 0; stream; line }
+              when String.contains line '<' ->
+                Hashtbl.replace outputs stream line;
+                Hashtbl.mem outputs Stdout && Hashtbl.mem outputs Stderr
+            | _ -> false));
+        (match Hashtbl.find_opt outputs Stdout with
+        | Some line ->
             check_string "stdout redacted" line "worker token=<redacted>"
-        | _ -> check "stdout forwarded" false);
-        match find Stderr with
-        | Some (Shard_output { line; _ }) ->
+        | None -> check "stdout forwarded" false);
+        match Hashtbl.find_opt outputs Stderr with
+        | Some line ->
             check_string "stderr redacted" line "worker secret=<redacted>"
-        | _ -> check "stderr forwarded" false)
+        | None -> check "stderr forwarded" false)
   in
   check "noisy manager not failed" (not (is_failed manager))
 
@@ -280,6 +292,26 @@ let test_stop_without_ready env =
   | Some shard -> check "silent stopped state" (shard.state = Stopped)
   | None -> check "silent shard exists" false
 
+let test_output_read_failure env =
+  let config = { (config "oversized") with max_restarts = 0 } in
+  let manager =
+    run_manager env config (fun _ events ->
+        let clock = Eio.Stdenv.clock env in
+        check_event "oversized output error"
+          (wait_event clock events (function
+            | Shard_error { shard_id = 0; message } ->
+                contains message "stdout line exceeded"
+            | _ -> false));
+        check_event "oversized output failure"
+          (wait_event clock events (function
+            | Shard_failed { shard_id = 0; _ } -> true
+            | _ -> false)))
+  in
+  check "oversized manager failed" (is_failed manager);
+  match shard manager 0 with
+  | Some shard -> check "oversized failed state" (shard.state = Failed)
+  | None -> check "oversized shard exists" false
+
 let () =
   test_configuration ();
   test_worker_construction ();
@@ -292,4 +324,5 @@ let () =
   test_restart_and_terminal_failure env;
   test_output_redaction env;
   test_stop_without_ready env;
+  test_output_read_failure env;
   finish ()

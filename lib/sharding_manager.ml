@@ -250,7 +250,17 @@ include (
         text (secrets config)
 
     let worker_arguments (config : config) ~(shard_id : int) : string list =
-      config.worker_args
+      let rec strip = function
+        | ("--shard-id" | "--shard-count") :: _ :: rest -> strip rest
+        | ("--shard-id" | "--shard-count") :: [] -> []
+        | arg :: rest
+          when String.starts_with ~prefix:"--shard-id=" arg
+               || String.starts_with ~prefix:"--shard-count=" arg ->
+            strip rest
+        | arg :: rest -> arg :: strip rest
+        | [] -> []
+      in
+      strip config.worker_args
       @ [
           "--shard-id";
           string_of_int shard_id;
@@ -640,8 +650,28 @@ include (
       | Ipc_unknown payload ->
           emit manager (Shard_ipc { shard_id = worker.id; payload })
 
+    let max_output_line = 1_000_000
+
+    let fail_output_stream manager worker stream exn =
+      if not (Atomic.get manager.stop_requested) then begin
+        let label =
+          match stream with Stdout -> "stdout" | Stderr -> "stderr"
+        in
+        let message =
+          match exn with
+          | Eio.Buf_read.Buffer_limit_exceeded ->
+              Printf.sprintf "%s line exceeded %d bytes" label max_output_line
+          | exn ->
+              Printf.sprintf "%s read failed: %s" label (Printexc.to_string exn)
+        in
+        emit manager
+          (Shard_error
+             { shard_id = worker.id; message = redact manager.config message });
+        shutdown_worker worker
+      end
+
     let read_output manager worker stream flow =
-      let reader = Eio.Buf_read.of_flow flow ~max_size:1_000_000 in
+      let reader = Eio.Buf_read.of_flow flow ~max_size:max_output_line in
       let rec loop () =
         match Eio.Buf_read.line reader with
         | line ->
@@ -657,7 +687,7 @@ include (
         | exception End_of_file -> ()
         | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
         | exception Stop_timeout -> raise Stop_timeout
-        | exception _ -> ()
+        | exception exn -> fail_output_stream manager worker stream exn
       in
       loop ()
 

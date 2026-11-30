@@ -49,6 +49,11 @@ let () =
       Printf.eprintf "worker secret=%s\n%!" token;
       send Ipc_ready;
       echo_broadcasts ()
+  | "oversized" ->
+      print_endline (String.make 1_050_000 'x');
+      flush stdout;
+      send Ipc_ready;
+      echo_broadcasts ()
   | "silent" -> echo_broadcasts ()
   | _ ->
       send (Ipc_status (Printf.sprintf "shard %d of %d" shard_id shard_count));
