@@ -119,15 +119,11 @@ include (
     let list (rest : Rest.t) ~(guild_id : string) : t list =
       let path = "/guilds/" ^ guild_id ^ "/emojis" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let fetch (rest : Rest.t) ~(guild_id : string) ~(emoji_id : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/emojis/" ^ emoji_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let create (rest : Rest.t) ~(guild_id : string) ~(name : string)
@@ -143,8 +139,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let edit (rest : Rest.t) ~(guild_id : string) ~(emoji_id : string) ?name
@@ -161,15 +155,11 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete (rest : Rest.t) ~(guild_id : string) ~(emoji_id : string) : unit
         =
       let path = "/guilds/" ^ guild_id ^ "/emojis/" ^ emoji_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
   end :
     Emoji)

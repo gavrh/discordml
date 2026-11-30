@@ -62,6 +62,7 @@ module type Webhook = sig
     ?allowed_mentions:Yojson.Safe.t ->
     ?attachments:Attachment.t list ->
     ?files:Attachment.Upload.t list ->
+    ?timeout:float ->
     unit ->
     Message.t
 
@@ -95,6 +96,7 @@ module type Webhook = sig
     ?files:Attachment.Upload.t list ->
     ?thread_id:string ->
     ?wait:bool ->
+    ?timeout:float ->
     unit ->
     Message.t option
 end
@@ -205,22 +207,16 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let fetch (rest : Rest.t) (id : string) : t =
       let path = "/webhooks/" ^ id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let list (rest : Rest.t) ~(channel_id : string) : t list =
       let path = "/channels/" ^ channel_id ^ "/webhooks" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let edit (rest : Rest.t) (w : t) ?name ?avatar ?channel_id () : t =
@@ -237,15 +233,11 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete (rest : Rest.t) (w : t) : unit =
       let path = "/webhooks/" ^ w.id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let optional_string (key : string) (value : string option) :
         (string * Yojson.Safe.t) list =
@@ -303,13 +295,11 @@ include (
       let path = token_path w suffix [] in
       let display = display_path w suffix [] in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" display code resp);
       decode_message display resp
 
     let edit_message (rest : Rest.t) (w : t) ~(message_id : string) ?content
-        ?embeds ?components ?allowed_mentions ?attachments ?files () : Message.t
-        =
+        ?embeds ?components ?allowed_mentions ?attachments ?files ?timeout () :
+        Message.t =
       let suffix = "/messages/" ^ message_id in
       let params =
         match components with
@@ -354,18 +344,15 @@ include (
         |> Yojson.Safe.to_string
       in
       let files = Option.fold ~none:[] ~some:file_parts files in
-      let code, resp = Rest.request rest ~body ~files Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" display code resp);
+      let code, resp =
+        Rest.request rest ~body ~files ?timeout Rest.Patch path
+      in
       decode_message display resp
 
     let delete_message (rest : Rest.t) (w : t) ~(message_id : string) : unit =
       let suffix = "/messages/" ^ message_id in
       let path = token_path w suffix [] in
-      let display = display_path w suffix [] in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" display code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let execute_compatible (rest : Rest.t) (w : t) (platform : string)
         ?thread_id ?(wait = false) (payload : Yojson.Safe.t) : Message.t option
@@ -379,8 +366,6 @@ include (
       let display = display_path w suffix params in
       let body = Yojson.Safe.to_string payload in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" display code resp);
       if not wait then None else Some (decode_message display resp)
 
     let execute_slack (rest : Rest.t) (w : t) ?thread_id ?wait
@@ -392,7 +377,7 @@ include (
       execute_compatible rest w "github" ?thread_id ?wait payload
 
     let execute (rest : Rest.t) (w : t) ?content ?username ?avatar_url ?tts
-        ?embeds ?components ?files ?thread_id ?(wait = false) () :
+        ?embeds ?components ?files ?thread_id ?(wait = false) ?timeout () :
         Message.t option =
       let token =
         match w.token with
@@ -436,9 +421,7 @@ include (
                   Attachment.Upload.content_type upload ))
               attachments
       in
-      let code, resp = Rest.request rest ~body ~files Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" display_path code resp);
+      let code, resp = Rest.request rest ~body ~files ?timeout Rest.Post path in
       if not wait then None
       else
         Some

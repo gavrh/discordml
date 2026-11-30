@@ -8,6 +8,7 @@
   test_presence
   test_client_application
   test_rest_payloads
+  test_rest_semantics
   test_voice
   test_collection
   test_partials

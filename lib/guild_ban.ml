@@ -161,15 +161,11 @@ include (
       in
       let path = P_query.path ("/guilds/" ^ guild_id ^ "/bans") params in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let get (rest : Rest.t) ~(guild_id : string) ~(user_id : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/bans/" ^ user_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let create (rest : Rest.t) ~(guild_id : string) ~(user_id : string)
@@ -178,20 +174,14 @@ include (
       let body =
         create_payload ?delete_message_seconds () |> Yojson.Safe.to_string
       in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) ~body Rest.Put path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PUT %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~headers:(reason_headers reason) ~body Rest.Put path)
 
     let remove (rest : Rest.t) ~(guild_id : string) ~(user_id : string) ?reason
         () : unit =
       let path = "/guilds/" ^ guild_id ^ "/bans/" ^ user_id in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) Rest.Delete path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~headers:(reason_headers reason) Rest.Delete path)
 
     let bulk_ban (rest : Rest.t) ~(guild_id : string) ~(user_ids : string list)
         ?delete_message_seconds ?reason () : bulk_ban_result =
@@ -203,8 +193,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Post path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       match bulk_ban_result_of_yojson (Yojson.Safe.from_string resp) with
       | Ok result -> result
       | Error msg -> failwith (path ^ ": " ^ msg)

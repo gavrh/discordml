@@ -77,8 +77,6 @@ include (
     let fetch (rest : Rest.t) ~(guild_id : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/welcome-screen" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let opt (name : string) (value : 'a option) (f : 'a -> Yojson.Safe.t) =
@@ -112,8 +110,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
   end :
     Welcome_screen)

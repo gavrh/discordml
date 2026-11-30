@@ -23,6 +23,7 @@ module type Sticker = sig
     tags:string ->
     file:Attachment.Upload.t ->
     ?description:string ->
+    ?timeout:float ->
     unit ->
     t
 
@@ -109,12 +110,11 @@ include (
     let list (rest : Rest.t) ~(guild_id : string) : t list =
       let path = "/guilds/" ^ guild_id ^ "/stickers" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let create (rest : Rest.t) ~(guild_id : string) ~(name : string)
-        ~(tags : string) ~(file : Attachment.Upload.t) ?description () : t =
+        ~(tags : string) ~(file : Attachment.Upload.t) ?description ?timeout ()
+        : t =
       let path = "/guilds/" ^ guild_id ^ "/stickers" in
       let body =
         `Assoc
@@ -133,10 +133,9 @@ include (
         ]
       in
       let code, resp =
-        Rest.request rest ~body ~files ~file_field:"file" Rest.Post path
+        Rest.request rest ~body ~files ~file_field:"file" ?timeout Rest.Post
+          path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let edit (rest : Rest.t) ~(guild_id : string) ~(sticker_id : string) ?name
@@ -154,30 +153,22 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Patch path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete (rest : Rest.t) ~(guild_id : string) ~(sticker_id : string) :
         unit =
       let path = "/guilds/" ^ guild_id ^ "/stickers/" ^ sticker_id in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let fetch (rest : Rest.t) (id : string) : t =
       let path = "/stickers/" ^ id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let fetch_guild (rest : Rest.t) ~(guild_id : string) ~(sticker_id : string)
         : t =
       let path = "/guilds/" ^ guild_id ^ "/stickers/" ^ sticker_id in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
   end :
     Sticker)

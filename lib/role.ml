@@ -197,8 +197,6 @@ include (
     let list (rest : Rest.t) ~(guild_id : string) : t list =
       let path = "/guilds/" ^ guild_id ^ "/roles" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let create (rest : Rest.t) ~(guild_id : string) ?name ?permissions ?color
@@ -212,8 +210,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Post path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let edit (rest : Rest.t) ~(guild_id : string) ~(role_id : string) ?name
@@ -228,18 +224,13 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete (rest : Rest.t) ~(guild_id : string) ~(role_id : string) ?reason
         () : unit =
       let path = "/guilds/" ^ guild_id ^ "/roles/" ^ role_id in
-      let code, resp =
-        Rest.request rest ~headers:(reason_headers reason) Rest.Delete path
-      in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore
+        (Rest.request rest ~headers:(reason_headers reason) Rest.Delete path)
 
     let update_positions (rest : Rest.t) ~(guild_id : string)
         (positions : (string * int) list) ?reason () : t list =
@@ -248,8 +239,6 @@ include (
       let code, resp =
         Rest.request rest ~headers:(reason_headers reason) ~body Rest.Patch path
       in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "PATCH %s: HTTP %d: %s" path code resp);
       decode_list path resp
   end :
     Role)

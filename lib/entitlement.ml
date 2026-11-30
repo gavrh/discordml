@@ -148,8 +148,6 @@ include (
           params
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode_list path resp
 
     let fetch (rest : Rest.t) ~(application_id : string)
@@ -158,8 +156,6 @@ include (
         "/applications/" ^ application_id ^ "/entitlements/" ^ entitlement_id
       in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let consume (rest : Rest.t) ~(application_id : string)
@@ -168,9 +164,7 @@ include (
         "/applications/" ^ application_id ^ "/entitlements/" ^ entitlement_id
         ^ "/consume"
       in
-      let code, resp = Rest.request rest Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Post path)
 
     let create_test (rest : Rest.t) ~(application_id : string)
         ~(sku_id : string) ~(owner_id : string) ~(owner_type : int) () : t =
@@ -185,8 +179,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let delete_test (rest : Rest.t) ~(application_id : string)
@@ -194,8 +186,6 @@ include (
       let path =
         "/applications/" ^ application_id ^ "/entitlements/" ^ entitlement_id
       in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
   end :
     Entitlement)

@@ -76,8 +76,6 @@ module Region : Region = struct
   let list (rest : Rest.t) : t list =
     let path = "/voice/regions" in
     let code, resp = Rest.request rest Rest.Get path in
-    if code < 200 || code >= 300 then
-      failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
     decode_list path resp
 end
 

@@ -167,6 +167,40 @@ let set_global (t : t) (delay : float) : unit =
 
 let sleep (t : t) (delay : float) : unit = t.sleep delay
 
+let bucket_wait (bucket : bucket) (now : float) : float =
+  if bucket.learned && bucket.remaining <= 0 && bucket.reset_at > now then
+    bucket.reset_at -. now
+  else 0.
+
+let bucket_for_route (t : t) (route : string) : bucket option =
+  match Hashtbl.find_opt t.bucket_ids route with
+  | Some entry -> Hashtbl.find_opt t.buckets entry.bucket_id
+  | None -> Hashtbl.find_opt t.buckets route
+
+let wait_time (t : t) (route : string) : float =
+  Eio.Mutex.use_ro t.mutex (fun () ->
+      let now = t.now () in
+      match bucket_for_route t route with
+      | None -> 0.
+      | Some bucket ->
+          let global = max 0. (t.global_until -. now) in
+          max global (bucket_wait bucket now))
+
+let snapshot (t : t) (route : string) : int option * float option * float * bool
+    =
+  Eio.Mutex.use_ro t.mutex (fun () ->
+      let now = t.now () in
+      let global = t.global_until > now in
+      match bucket_for_route t route with
+      | None -> (None, None, 0., global)
+      | Some bucket ->
+          let remaining =
+            if bucket.learned then Some bucket.remaining else None
+          in
+          let reset = if bucket.learned then Some bucket.reset_at else None in
+          let global_wait = max 0. (t.global_until -. now) in
+          (remaining, reset, max global_wait (bucket_wait bucket now), global))
+
 let reserve (t : t) (route : string) : bucket =
   let rec loop () =
     let action =

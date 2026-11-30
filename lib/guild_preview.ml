@@ -112,8 +112,6 @@ include (
     let fetch (rest : Rest.t) ~(guild_id : string) : t =
       let path = "/guilds/" ^ guild_id ^ "/preview" in
       let code, resp = Rest.request rest Rest.Get path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path code resp);
       decode path resp
   end :
     Guild_preview)

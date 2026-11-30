@@ -253,8 +253,6 @@ include (
         |> Yojson.Safe.to_string
       in
       let code, resp = Rest.request rest ~body Rest.Post path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp);
       decode path resp
 
     let fetch (rest : Rest.t) (code : string) : t =
@@ -262,14 +260,10 @@ include (
         P_query.path ("/invites/" ^ code) [ ("with_counts", "true") ]
       in
       let status, resp = Rest.request rest Rest.Get path in
-      if status < 200 || status >= 300 then
-        failwith (Printf.sprintf "GET %s: HTTP %d: %s" path status resp);
       decode path resp
 
     let delete (rest : Rest.t) (code : string) : unit =
       let path = "/invites/" ^ code in
-      let status, resp = Rest.request rest Rest.Delete path in
-      if status < 200 || status >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path status resp)
+      ignore (Rest.request rest Rest.Delete path)
   end :
     Invite)

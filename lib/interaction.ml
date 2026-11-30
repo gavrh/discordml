@@ -1002,9 +1002,7 @@ include (
           :: (match data with None -> [] | Some data -> [ ("data", data) ]))
         |> Yojson.Safe.to_string
       in
-      let code, resp = send_json rest ?files Rest.Post path body in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "POST %s: HTTP %d: %s" path code resp)
+      ignore (send_json rest ?files Rest.Post path body)
 
     let ensure_interaction (interaction : t) (action : string)
         (allowed : interaction_type list) : unit =
@@ -1081,9 +1079,6 @@ include (
 
     let message_response (method_name : string) (path : string) (code : int)
         (resp : string) : Message.t =
-      if code < 200 || code >= 300 then
-        failwith
-          (Printf.sprintf "%s %s: HTTP %d: %s" method_name path code resp);
       match Message.of_yojson (Yojson.Safe.from_string resp) with
       | Ok message -> message
       | Error msg -> failwith (path ^ ": " ^ msg)
@@ -1118,9 +1113,7 @@ include (
       ensure_interaction interaction "delete_original"
         [ Application_command; Message_component; Modal_submit ];
       let path = webhook_path interaction "/messages/@original" in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
 
     let edit_follow_up (rest : Rest.t) (interaction : t) ~message_id ?content
         ?embeds ?components ?allowed_mentions ?files () : Message.t =
@@ -1139,8 +1132,6 @@ include (
       ensure_interaction interaction "delete_follow_up"
         [ Application_command; Message_component; Modal_submit ];
       let path = webhook_path interaction ("/messages/" ^ message_id) in
-      let code, resp = Rest.request rest Rest.Delete path in
-      if code < 200 || code >= 300 then
-        failwith (Printf.sprintf "DELETE %s: HTTP %d: %s" path code resp)
+      ignore (Rest.request rest Rest.Delete path)
   end :
     Interaction)
