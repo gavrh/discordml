@@ -147,7 +147,8 @@ module Player = struct
 
   let continue (p : t) (resource : resource) : bool =
     Eio.Mutex.use_ro p.mutex (fun () ->
-        resource.state <> Finished && p.current == Some resource)
+        resource.state <> Finished
+        && match p.current with Some r -> r == resource | None -> false)
 
   let wait_unpaused (p : t) : unit =
     Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
@@ -193,7 +194,9 @@ module Player = struct
   let finish (p : t) (resource : resource) : unit =
     Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
         if resource.state <> Finished then resource.state <- Finished;
-        if p.current == Some resource then promote p;
+        (match p.current with
+        | Some r when r == resource -> promote p
+        | _ -> ());
         Eio.Condition.broadcast p.cond)
 
   let take_current (p : t) : resource option =
