@@ -10,6 +10,8 @@ module type Client = sig
     | Shard_reconnecting
 
   type shard_info
+  type status = Presence.status = Online | Idle | Dnd | Invisible
+  type activity = Presence.activity
 
   val shard_id : shard_info -> int
   val shard_status : shard_info -> shard_status
@@ -70,6 +72,11 @@ module type Client = sig
     t -> guild_id:string -> sound_id:string -> Soundboard_sound.t option
 
   val user : t -> User.t option
+
+  val set_presence :
+    t -> status:status -> ?activity:activity -> ?afk:bool -> unit -> unit
+
+  val clear_presence : t -> unit
   val rest : t -> Rest.t
   val guilds : t -> Guild.t list
   val channels : t -> guild_id:string -> Channel.t list
@@ -372,6 +379,9 @@ include (
       ping : float option;
       session_id : string option;
     }
+
+    type status = Presence.status = Online | Idle | Dnd | Invisible
+    type activity = Presence.activity
 
     let shard_id (info : shard_info) : int = info.id
     let shard_status (info : shard_info) : shard_status = info.status
@@ -835,6 +845,27 @@ include (
 
     let rest (c : t) : Rest.t =
       match c.rest with Some r -> r | None -> failwith "client: not started"
+
+    let set_presence (c : t) ~(status : status) ?(activity : activity option)
+        ?(afk = false) () : unit =
+      if not (is_ready c) then failwith "client: not ready";
+      let activities =
+        match activity with
+        | Some activity -> [ Presence.activity_to_yojson activity ]
+        | None -> []
+      in
+      let status = Presence.status_to_string status in
+      let shards =
+        Eio.Mutex.use_ro c.shards_mutex (fun () ->
+            Hashtbl.fold (fun _ shard acc -> shard :: acc) c.shards [])
+      in
+      List.iter
+        (fun shard ->
+          Discord_private.P_shard.presence_update shard ~status ~activities ~afk
+            ~since:None)
+        shards
+
+    let clear_presence (c : t) : unit = set_presence c ~status:Online ()
 
     let compare_snowflake (a : string) (b : string) : int =
       let by_length = Int.compare (String.length a) (String.length b) in

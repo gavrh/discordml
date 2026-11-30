@@ -32,6 +32,21 @@ module type Shard = sig
 
   val send : t -> Yojson.Safe.t -> unit
 
+  val presence_payload :
+    status:string ->
+    activities:Yojson.Safe.t list ->
+    afk:bool ->
+    since:int option ->
+    Yojson.Safe.t
+
+  val presence_update :
+    t ->
+    status:string ->
+    activities:Yojson.Safe.t list ->
+    afk:bool ->
+    since:int option ->
+    unit
+
   val voice_state_update :
     t ->
     guild_id:string ->
@@ -189,6 +204,25 @@ include (
 
     let emit on_event (t : t) (event : event) : unit =
       match on_event with Some f -> f t event | None -> ()
+
+    let presence_payload ~(status : string) ~(activities : Yojson.Safe.t list)
+        ~(afk : bool) ~(since : int option) : Yojson.Safe.t =
+      let d =
+        `Assoc
+          [
+            ( "since",
+              match since with Some since -> `Int since | None -> `Null );
+            ("activities", `List activities);
+            ("status", `String status);
+            ("afk", `Bool afk);
+          ]
+      in
+      `Assoc [ ("op", `Int (int_of_op Presence_update)); ("d", d) ]
+
+    let presence_update (t : t) ~(status : string)
+        ~(activities : Yojson.Safe.t list) ~(afk : bool) ~(since : int option) :
+        unit =
+      send t (presence_payload ~status ~activities ~afk ~since)
 
     let voice_state_update (t : t) ~(guild_id : string)
         ~(channel_id : string option) ~(self_mute : bool) ~(self_deaf : bool) :
