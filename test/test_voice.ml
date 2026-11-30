@@ -115,9 +115,132 @@ let test_player_adapter () =
     | _ -> false)
     true
 
+let rtp_header ?(first = 0x80) ?(sequence = 0x0102) ?(timestamp = 0x03040506)
+    ?(ssrc = 0x0708090a) () =
+  let packet = Bytes.make 12 '\000' in
+  Bytes.set packet 0 (Char.chr first);
+  Bytes.set packet 1 (Char.chr 0x78);
+  Bytes.set packet 2 (Char.chr ((sequence lsr 8) land 0xff));
+  Bytes.set packet 3 (Char.chr (sequence land 0xff));
+  Bytes.set packet 4 (Char.chr ((timestamp lsr 24) land 0xff));
+  Bytes.set packet 5 (Char.chr ((timestamp lsr 16) land 0xff));
+  Bytes.set packet 6 (Char.chr ((timestamp lsr 8) land 0xff));
+  Bytes.set packet 7 (Char.chr (timestamp land 0xff));
+  Bytes.set packet 8 (Char.chr ((ssrc lsr 24) land 0xff));
+  Bytes.set packet 9 (Char.chr ((ssrc lsr 16) land 0xff));
+  Bytes.set packet 10 (Char.chr ((ssrc lsr 8) land 0xff));
+  Bytes.set packet 11 (Char.chr (ssrc land 0xff));
+  Bytes.unsafe_to_string packet
+
+let test_rtp_parsing () =
+  let packet = rtp_header () ^ "abcd" in
+  (match Voice.Rtp.parse_header packet with
+  | None -> check "rtp header present" false
+  | Some header ->
+      check_int "rtp version" header.Voice.Rtp.version 2;
+      check_int "rtp payload type" header.Voice.Rtp.payload_type 0x78;
+      check_int "rtp sequence" header.Voice.Rtp.sequence 0x0102;
+      check_int "rtp timestamp" header.Voice.Rtp.timestamp 0x03040506;
+      check_int "rtp ssrc" header.Voice.Rtp.ssrc 0x0708090a;
+      check_int "rtp header length" header.Voice.Rtp.header_length 12);
+  check_string_opt "rtp payload" (Voice.Rtp.payload packet) (Some "abcd");
+  check_none "rtp short packet" (Voice.Rtp.parse_header "short");
+  check_none "rtp bad version"
+    (Voice.Rtp.parse_header (rtp_header ~first:0x40 ()));
+  check_none "rtp truncated csrc"
+    (Voice.Rtp.parse_header (rtp_header ~first:0x81 ()));
+  let csrc_packet = Bytes.make 16 '\000' in
+  Bytes.blit_string (rtp_header ~first:0x81 ()) 0 csrc_packet 0 12;
+  (match Voice.Rtp.parse_header (Bytes.unsafe_to_string csrc_packet) with
+  | Some header ->
+      check_int "rtp csrc header length" header.Voice.Rtp.header_length 16
+  | None -> check "rtp csrc header" false);
+  let extension_header = Bytes.make 20 '\000' in
+  Bytes.blit_string (rtp_header ~first:0x90 ()) 0 extension_header 0 12;
+  Bytes.set extension_header 15 (Char.chr 1);
+  (match Voice.Rtp.parse_header (Bytes.unsafe_to_string extension_header) with
+  | Some header ->
+      check_int "rtp extension header length" header.Voice.Rtp.header_length 20
+  | None -> check "rtp extension header" false);
+  check_none "rtp truncated extension"
+    (Voice.Rtp.parse_header
+       (String.sub (Bytes.unsafe_to_string extension_header) 0 19))
+
+let test_ssrc_and_speaking_maps () =
+  let map = Voice.Ssrc_map.create () in
+  Voice.Ssrc_map.add map ~ssrc:10 ~user_id:"u1";
+  Voice.Ssrc_map.add map ~ssrc:20 ~user_id:"u2";
+  check_string_opt "ssrc to user" (Voice.Ssrc_map.user map 10) (Some "u1");
+  check_int_opt "user to ssrc" (Voice.Ssrc_map.ssrc map "u1") (Some 10);
+  Voice.Ssrc_map.add map ~ssrc:10 ~user_id:"u2";
+  check_string_opt "ssrc reassigned" (Voice.Ssrc_map.user map 10) (Some "u2");
+  check_none "old user mapping removed" (Voice.Ssrc_map.ssrc map "u1");
+  check_none "previous user ssrc removed" (Voice.Ssrc_map.user map 20);
+  check_int_opt "user current ssrc" (Voice.Ssrc_map.ssrc map "u2") (Some 10);
+  Voice.Ssrc_map.remove_user map "u2";
+  check_none "removed user" (Voice.Ssrc_map.ssrc map "u2");
+  check_none "removed ssrc" (Voice.Ssrc_map.user map 10);
+  let speaking = Voice.Speaking.create () in
+  check_bool "unknown ssrc not speaking"
+    (Voice.Speaking.is_speaking speaking 5)
+    false;
+  Voice.Speaking.set speaking ~ssrc:5 ~speaking:true;
+  check_bool "ssrc speaking" (Voice.Speaking.is_speaking speaking 5) true;
+  Voice.Speaking.set speaking ~ssrc:5 ~speaking:false;
+  check_bool "ssrc silent" (Voice.Speaking.is_speaking speaking 5) false;
+  Voice.Speaking.remove speaking 5;
+  check_bool "ssrc speaking removed"
+    (Voice.Speaking.is_speaking speaking 5)
+    false
+
+let test_status_report () =
+  let status = Voice.Status.create () in
+  let report = Voice.Status.to_string status in
+  check_that (String.length report > 0);
+  check_that (contains report "libopus: ");
+  check_that (contains report "libdave: ");
+  check_that (contains report "dave protocol: ");
+  check_that (contains report "encryption modes: ");
+  check_that (contains report "platform: ");
+  check_bool "status opus error consistency"
+    (Voice.Status.opus status = (Voice.Status.opus_error status = None))
+    true;
+  check_bool "status dave error consistency"
+    (Voice.Status.dave status = (Voice.Status.dave_error status = None))
+    true;
+  check_list "status encryption modes"
+    (Voice.Status.encryption_modes status)
+    [ "aead_aes256_gcm_rtpsize"; "aead_xchacha20_poly1305_rtpsize" ]
+
+let test_voice_region () =
+  let region =
+    json
+      {|{"id":"us-east","name":"US East","optimal":true,"deprecated":false,"custom":false}|}
+    |> Voice.Region.of_yojson |> ok "voice region"
+  in
+  check_string "region id" (Voice.Region.id region) "us-east";
+  check_string "region name" (Voice.Region.name region) "US East";
+  check_bool "region optimal" (Voice.Region.optimal region) true;
+  check_bool "region deprecated" (Voice.Region.deprecated region) false;
+  check_bool "region custom" (Voice.Region.custom region) false;
+  let minimal =
+    json {|{"id":"eu","name":"Europe"}|}
+    |> Voice.Region.of_yojson |> ok "minimal voice region"
+  in
+  check_bool "minimal region optimal" (Voice.Region.optimal minimal) false;
+  check_bool "minimal region deprecated" (Voice.Region.deprecated minimal) false;
+  check_bool "minimal region custom" (Voice.Region.custom minimal) false;
+  is_error "region without id"
+    (Voice.Region.of_yojson (json {|{"name":"Missing"}|}))
+  |> ignore
+
 let () =
   Eio_main.run @@ fun _env ->
   test_public_state_type ();
   test_player_transitions ();
   test_player_adapter ();
+  test_rtp_parsing ();
+  test_ssrc_and_speaking_maps ();
+  test_status_report ();
+  test_voice_region ();
   finish ()

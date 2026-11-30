@@ -219,6 +219,215 @@ module Player = struct
     Eio.Mutex.use_rw ~protect:true p.mutex (fun () -> p.running <- false)
 end
 
+module Received = struct
+  type t = {
+    user_id : string option;
+    ssrc : int;
+    sequence : int;
+    timestamp : int;
+    pcm : int array;
+  }
+
+  let user_id (r : t) : string option = r.user_id
+  let ssrc (r : t) : int = r.ssrc
+  let sequence (r : t) : int = r.sequence
+  let timestamp (r : t) : int = r.timestamp
+  let pcm (r : t) : int array = r.pcm
+end
+
+module Ssrc_map = struct
+  type t = {
+    by_ssrc : (int, string) Hashtbl.t;
+    by_user : (string, int) Hashtbl.t;
+  }
+
+  let create () = { by_ssrc = Hashtbl.create 0; by_user = Hashtbl.create 0 }
+
+  let clear (t : t) : unit =
+    Hashtbl.clear t.by_ssrc;
+    Hashtbl.clear t.by_user
+
+  let add (t : t) ~(ssrc : int) ~(user_id : string) : unit =
+    (match Hashtbl.find_opt t.by_ssrc ssrc with
+    | Some old_user when old_user <> user_id ->
+        Hashtbl.remove t.by_user old_user
+    | _ -> ());
+    (match Hashtbl.find_opt t.by_user user_id with
+    | Some old_ssrc when old_ssrc <> ssrc -> Hashtbl.remove t.by_ssrc old_ssrc
+    | _ -> ());
+    Hashtbl.replace t.by_ssrc ssrc user_id;
+    Hashtbl.replace t.by_user user_id ssrc
+
+  let user (t : t) (ssrc : int) : string option =
+    Hashtbl.find_opt t.by_ssrc ssrc
+
+  let ssrc (t : t) (user_id : string) : int option =
+    Hashtbl.find_opt t.by_user user_id
+
+  let remove_user (t : t) (user_id : string) : unit =
+    match Hashtbl.find_opt t.by_user user_id with
+    | Some ssrc ->
+        Hashtbl.remove t.by_user user_id;
+        Hashtbl.remove t.by_ssrc ssrc
+    | None -> ()
+end
+
+module Speaking = struct
+  type t = (int, bool) Hashtbl.t
+
+  let create () : t = Hashtbl.create 0
+  let clear (t : t) : unit = Hashtbl.clear t
+
+  let set (t : t) ~(ssrc : int) ~(speaking : bool) : unit =
+    Hashtbl.replace t ssrc speaking
+
+  let is_speaking (t : t) (ssrc : int) : bool =
+    Option.value ~default:false (Hashtbl.find_opt t ssrc)
+
+  let remove (t : t) (ssrc : int) : unit = Hashtbl.remove t ssrc
+end
+
+module Rtp = struct
+  type header = {
+    version : int;
+    payload_type : int;
+    sequence : int;
+    timestamp : int;
+    ssrc : int;
+    header_length : int;
+  }
+
+  let parse_header (data : string) : header option =
+    let length = String.length data in
+    if length < 12 then None
+    else
+      let first = Char.code data.[0] in
+      let version = first lsr 6 in
+      if version <> 2 then None
+      else
+        let csrc_count = first land 0x0f in
+        let has_extension = first land 0x10 <> 0 in
+        let base = 12 + (4 * csrc_count) in
+        if length < base then None
+        else if has_extension then
+          begin if length < base + 4 then None
+          else
+            let extension_words =
+              (Char.code data.[base + 2] lsl 8) lor Char.code data.[base + 3]
+            in
+            let header_length = base + 4 + (4 * extension_words) in
+            if length < header_length then None
+            else
+              Some
+                {
+                  version;
+                  payload_type = Char.code data.[1] land 0x7f;
+                  sequence = (Char.code data.[2] lsl 8) lor Char.code data.[3];
+                  timestamp =
+                    (Char.code data.[4] lsl 24)
+                    lor (Char.code data.[5] lsl 16)
+                    lor (Char.code data.[6] lsl 8)
+                    lor Char.code data.[7];
+                  ssrc =
+                    (Char.code data.[8] lsl 24)
+                    lor (Char.code data.[9] lsl 16)
+                    lor (Char.code data.[10] lsl 8)
+                    lor Char.code data.[11];
+                  header_length;
+                }
+          end
+        else
+          Some
+            {
+              version;
+              payload_type = Char.code data.[1] land 0x7f;
+              sequence = (Char.code data.[2] lsl 8) lor Char.code data.[3];
+              timestamp =
+                (Char.code data.[4] lsl 24)
+                lor (Char.code data.[5] lsl 16)
+                lor (Char.code data.[6] lsl 8)
+                lor Char.code data.[7];
+              ssrc =
+                (Char.code data.[8] lsl 24)
+                lor (Char.code data.[9] lsl 16)
+                lor (Char.code data.[10] lsl 8)
+                lor Char.code data.[11];
+              header_length = base;
+            }
+
+  let payload (data : string) : string option =
+    match parse_header data with
+    | None -> None
+    | Some header ->
+        let length = String.length data in
+        let padding =
+          if Char.code data.[0] land 0x20 = 0 then 0
+          else Char.code data.[length - 1]
+        in
+        if padding > length - header.header_length then None
+        else
+          Some
+            (String.sub data header.header_length
+               (length - header.header_length - padding))
+end
+
+module Status = struct
+  type t = {
+    opus : bool;
+    opus_error : string option;
+    dave : bool;
+    dave_error : string option;
+    dave_protocol_version : int;
+    encryption_modes : string list;
+    platform : string;
+  }
+
+  let create () : t =
+    let opus = P_opus.available () in
+    let dave = P_dave.available () in
+    {
+      opus;
+      opus_error = (if opus then None else Some (P_opus.load_error ()));
+      dave;
+      dave_error = (if dave then None else Some (P_dave.load_error ()));
+      dave_protocol_version =
+        (if dave then P_dave.max_protocol_version () else 0);
+      encryption_modes =
+        [
+          P_crypto.string_of_mode P_crypto.Aes256_gcm_rtpsize;
+          P_crypto.string_of_mode P_crypto.Xchacha20_poly1305_rtpsize;
+        ];
+      platform = Sys.os_type;
+    }
+
+  let opus (s : t) : bool = s.opus
+  let opus_error (s : t) : string option = s.opus_error
+  let dave (s : t) : bool = s.dave
+  let dave_error (s : t) : string option = s.dave_error
+  let dave_protocol_version (s : t) : int = s.dave_protocol_version
+  let encryption_modes (s : t) : string list = s.encryption_modes
+  let platform (s : t) : string = s.platform
+
+  let to_string (s : t) : string =
+    let library name available error =
+      if available then name ^ ": available"
+      else
+        name ^ ": unavailable"
+        ^
+        match error with
+        | Some message when message <> "" -> " (" ^ message ^ ")"
+        | _ -> ""
+    in
+    String.concat "\n"
+      [
+        library "libopus" s.opus s.opus_error;
+        library "libdave" s.dave s.dave_error;
+        Printf.sprintf "dave protocol: %d" s.dave_protocol_version;
+        "encryption modes: " ^ String.concat ", " s.encryption_modes;
+        "platform: " ^ s.platform;
+      ]
+end
+
 type udp = {
   udp_send : Cstruct.t list -> unit;
   udp_recv : Cstruct.t -> Eio.Net.Sockaddr.datagram * int;
@@ -265,7 +474,18 @@ type t = {
   cond_mutex : Eio.Mutex.t;
   ws_send_mutex : Eio.Mutex.t;
   state_handlers : (t -> state -> unit) list Atomic.t;
+  state_mutex : Eio.Mutex.t;
+  state_cond : Eio.Condition.t;
   player : Player.t;
+  maps_mutex : Eio.Mutex.t;
+  ssrc_users : Ssrc_map.t;
+  speaking_map : Speaking.t;
+  dave_generation : int Atomic.t;
+  receive_mutex : Eio.Mutex.t;
+  receive_cond : Eio.Condition.t;
+  received : Received.t Queue.t;
+  mutable receive_enabled : bool;
+  mutable udp_loop_started : bool;
 }
 
 let guild_id (t : t) : string = t.guild_id
@@ -285,7 +505,11 @@ let on_state_change (t : t) (f : t -> state -> unit) : unit =
   add ()
 
 let set_state (t : t) (state : state) : unit =
-  t.state <- state;
+  Eio.Mutex.use_rw ~protect:true t.state_mutex (fun () ->
+      t.state <- state;
+      Eio.Condition.broadcast t.state_cond);
+  Eio.Mutex.use_rw ~protect:true t.receive_mutex (fun () ->
+      Eio.Condition.broadcast t.receive_cond);
   List.iter
     (fun f ->
       Eio.Fiber.fork ~sw:t.sw (fun () ->
@@ -296,6 +520,28 @@ let set_state (t : t) (state : state) : unit =
                 ("discordml: voice state handler raised: "
                ^ Printexc.to_string exn)))
     (Atomic.get t.state_handlers)
+
+let wait_for_state ?(timeout : float option) (t : t) (target : state) : bool =
+  let wait () =
+    Eio.Mutex.use_ro t.state_mutex (fun () ->
+        while t.state <> target && t.state <> Closed do
+          Eio.Condition.await t.state_cond t.state_mutex
+        done;
+        t.state = target)
+  in
+  match timeout with
+  | None -> wait ()
+  | Some seconds -> (
+      if seconds <= 0. then t.state = target
+      else
+        match
+          Eio.Time.with_timeout t.clock seconds (fun () -> Ok (wait ()))
+        with
+        | Ok connected -> connected
+        | Error `Timeout -> false)
+
+let wait_connected ?(timeout : float option) (t : t) : bool =
+  wait_for_state ?timeout t Connected
 
 let send_json (t : t) (json : Yojson.Safe.t) : unit =
   match t.conn with
@@ -394,13 +640,39 @@ let dave_remove_recognized_user (t : t) (user_id : string) : unit =
   | Some session -> P_dave.session_remove_recognized_user session user_id
   | None -> ()
 
+let register_ssrc (t : t) ~(ssrc : int) ~(user_id : string) : unit =
+  Eio.Mutex.use_rw ~protect:true t.maps_mutex (fun () ->
+      Ssrc_map.add t.ssrc_users ~ssrc ~user_id)
+
+let remove_ssrc_user (t : t) (user_id : string) : unit =
+  Eio.Mutex.use_rw ~protect:true t.maps_mutex (fun () ->
+      match Ssrc_map.ssrc t.ssrc_users user_id with
+      | Some ssrc ->
+          Speaking.remove t.speaking_map ssrc;
+          Ssrc_map.remove_user t.ssrc_users user_id
+      | None -> ())
+
+let set_speaking (t : t) ~(ssrc : int) ~(speaking : bool) : unit =
+  Eio.Mutex.use_rw ~protect:true t.maps_mutex (fun () ->
+      Speaking.set t.speaking_map ~ssrc ~speaking)
+
+let clear_receive_maps (t : t) : unit =
+  Eio.Mutex.use_rw ~protect:true t.maps_mutex (fun () ->
+      Ssrc_map.clear t.ssrc_users;
+      Speaking.clear t.speaking_map);
+  Eio.Mutex.use_rw ~protect:true t.receive_mutex (fun () ->
+      Queue.clear t.received;
+      Eio.Condition.broadcast t.receive_cond)
+
 let on_user_update (t : t) ~(user_id : string) ~(channel_id : string option) :
     unit =
   if user_id <> t.user_id then
     match channel_id with
     | Some channel_id when channel_id = t.channel_id ->
         dave_add_recognized_user t user_id
-    | _ -> dave_remove_recognized_user t user_id
+    | _ ->
+        remove_ssrc_user t user_id;
+        dave_remove_recognized_user t user_id
 
 let wait_ready (t : t) : unit =
   Eio.Mutex.use_ro t.cond_mutex (fun () ->
@@ -501,7 +773,180 @@ let send_speaking (t : t) ~(speaking : bool) : bool =
       t.speaking <- speaking;
       true
 
+let receive_capacity = 1024
+
+let receive_push (t : t) (frame : Received.t) : unit =
+  Eio.Mutex.use_rw ~protect:true t.receive_mutex (fun () ->
+      if Queue.length t.received >= receive_capacity then
+        ignore (Queue.pop t.received);
+      Queue.add frame t.received;
+      Eio.Condition.broadcast t.receive_cond)
+
+let try_receive (t : t) : Received.t option =
+  Eio.Mutex.use_rw ~protect:true t.receive_mutex (fun () ->
+      if Queue.is_empty t.received then None else Some (Queue.pop t.received))
+
+let receive (t : t) : Received.t =
+  Eio.Mutex.use_rw ~protect:true t.receive_mutex (fun () ->
+      let rec next () =
+        if not (Queue.is_empty t.received) then Queue.pop t.received
+        else if t.state = Closed then failwith "voice: receive stream is closed"
+        else begin
+          Eio.Condition.await t.receive_cond t.receive_mutex;
+          next ()
+        end
+      in
+      next ())
+
+let ssrc_user (t : t) (ssrc : int) : string option =
+  Eio.Mutex.use_ro t.maps_mutex (fun () -> Ssrc_map.user t.ssrc_users ssrc)
+
+let user_ssrc (t : t) (user_id : string) : int option =
+  Eio.Mutex.use_ro t.maps_mutex (fun () -> Ssrc_map.ssrc t.ssrc_users user_id)
+
+let is_speaking (t : t) (ssrc : int) : bool =
+  Eio.Mutex.use_ro t.maps_mutex (fun () ->
+      Speaking.is_speaking t.speaking_map ssrc)
+
+let set_receive_enabled (t : t) (enabled : bool) : unit =
+  if enabled && not (P_opus.available ()) then
+    failwith ("voice: " ^ P_opus.load_error ());
+  t.receive_enabled <- enabled
+
+let receive_enabled (t : t) : bool = t.receive_enabled
+
+let handle_voice_packet (t : t) ~(decoder_for : int -> P_opus.decoder)
+    ~(decryptor_for : string -> P_dave.decryptor option) (packet : string) :
+    unit =
+  if (not t.receive_enabled) || not (P_opus.available ()) then ()
+  else
+    match Rtp.parse_header packet with
+    | None -> ()
+    | Some header -> (
+        match (t.key, t.mode) with
+        | Some key, Some mode -> (
+            let header_bytes = String.sub packet 0 header.Rtp.header_length in
+            let decrypted =
+              try P_crypto.decrypt mode ~key ~header:header_bytes packet with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | _ -> None
+            in
+            match decrypted with
+            | None -> ()
+            | Some payload -> (
+                let user_id = ssrc_user t header.Rtp.ssrc in
+                let opus =
+                  if t.dave_version <= 0 then Some payload
+                  else
+                    match user_id with
+                    | None -> None
+                    | Some user_id -> (
+                        match decryptor_for user_id with
+                        | None -> None
+                        | Some decryptor -> (
+                            try
+                              let code, frame =
+                                P_dave.decryptor_decrypt decryptor payload
+                              in
+                              if code = 0 then Some frame else None
+                            with
+                            | Eio.Cancel.Cancelled _ as exn -> raise exn
+                            | _ -> None))
+                in
+                match opus with
+                | None -> ()
+                | Some opus -> (
+                    try
+                      let decoder = decoder_for header.Rtp.ssrc in
+                      let pcm = P_opus.decode decoder opus in
+                      receive_push t
+                        {
+                          Received.user_id;
+                          ssrc = header.Rtp.ssrc;
+                          sequence = header.Rtp.sequence;
+                          timestamp = header.Rtp.timestamp;
+                          pcm;
+                        }
+                    with
+                    | Eio.Cancel.Cancelled _ as exn -> raise exn
+                    | _ -> ())))
+        | _ -> ())
+
+let receive_loop (t : t) (udp : udp) : unit =
+  let buffer = Cstruct.create 4096 in
+  let decoders : (int, P_opus.decoder) Hashtbl.t = Hashtbl.create 0 in
+  let decryptors : (string, P_dave.decryptor) Hashtbl.t = Hashtbl.create 0 in
+  let generation = ref (Atomic.get t.dave_generation) in
+  let reset_keys () =
+    Hashtbl.iter (fun _ decoder -> P_opus.decoder_destroy decoder) decoders;
+    Hashtbl.clear decoders;
+    Hashtbl.iter
+      (fun _ decryptor -> P_dave.decryptor_destroy decryptor)
+      decryptors;
+    Hashtbl.clear decryptors
+  in
+  let decoder_for ssrc =
+    match Hashtbl.find_opt decoders ssrc with
+    | Some decoder -> decoder
+    | None ->
+        let decoder = P_opus.decoder_create () in
+        Hashtbl.replace decoders ssrc decoder;
+        decoder
+  in
+  let decryptor_for user_id =
+    match Hashtbl.find_opt decryptors user_id with
+    | Some decryptor -> Some decryptor
+    | None -> (
+        try
+          match t.dave with
+          | None -> None
+          | Some session ->
+              let ratchet = P_dave.session_get_key_ratchet session user_id in
+              let decryptor = P_dave.decryptor_create () in
+              if ratchet = 0n then
+                P_dave.decryptor_transition_to_passthrough decryptor true
+              else begin
+                P_dave.decryptor_transition_to_key_ratchet decryptor ratchet;
+                P_dave.key_ratchet_destroy ratchet
+              end;
+              Hashtbl.replace decryptors user_id decryptor;
+              Some decryptor
+        with _ -> None)
+  in
+  let process packet =
+    let current_generation = Atomic.get t.dave_generation in
+    if current_generation <> !generation then begin
+      generation := current_generation;
+      reset_keys ()
+    end;
+    handle_voice_packet t ~decoder_for ~decryptor_for packet
+  in
+  Fun.protect ~finally:reset_keys (fun () ->
+      let rec loop () =
+        let _, length = udp.udp_recv buffer in
+        if length > 0 then process (Cstruct.to_string buffer ~off:0 ~len:length);
+        loop ()
+      in
+      try loop () with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn ->
+          if not t.stopping then
+            prerr_endline
+              ("discordml: voice: receive stopped: " ^ Printexc.to_string exn))
+
+let start_receive_loop (t : t) (sw : Eio.Switch.t) (udp : udp) : unit =
+  if not t.udp_loop_started then begin
+    t.udp_loop_started <- true;
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+        receive_loop t udp;
+        `Stop_daemon)
+  end
+
+let invalidate_receive_keys (t : t) : unit =
+  ignore (Atomic.fetch_and_add t.dave_generation 1)
+
 let dave_destroy (t : t) : unit =
+  invalidate_receive_keys t;
   (match t.encryptor with
   | Some encryptor -> P_dave.encryptor_destroy encryptor
   | None -> ());
@@ -536,7 +981,8 @@ let dave_init (t : t) (version : int) : unit =
   end
   else if t.dave_initialized = Some version then ()
   else begin
-      (match t.dave with
+    invalidate_receive_keys t;
+    (match t.dave with
     | Some session -> P_dave.session_destroy session
     | None -> ());
     let session = P_dave.session_create "" in
@@ -562,6 +1008,7 @@ let dave_reinit_version (t : t) (version : int) : unit =
 
 let dave_apply_transition (t : t) (version : int) : unit =
   t.dave_version <- version;
+  invalidate_receive_keys t;
   if version <= 0 then begin
     (match t.encryptor with
     | Some encryptor -> P_dave.encryptor_destroy encryptor
@@ -758,10 +1205,13 @@ let handle_ready (t : t) (sw : Eio.Switch.t) (json : Yojson.Safe.t) : unit =
   set_mode t mode;
   t.ssrc <- Some ssrc;
   (match t.udp with Some udp -> udp.udp_close () | None -> ());
+  t.udp_loop_started <- false;
+  clear_receive_maps t;
   let udp = t.make_udp ~sw ~ip ~port in
   t.udp <- Some udp;
   let address, port = ip_discovery t udp ssrc in
-  send_select_protocol t ~address ~port ~mode
+  send_select_protocol t ~address ~port ~mode;
+  start_receive_loop t sw udp
 
 let handle_json (t : t) (sw : Eio.Switch.t) (json : Yojson.Safe.t) : unit =
   let open Yojson.Safe.Util in
@@ -771,6 +1221,20 @@ let handle_json (t : t) (sw : Eio.Switch.t) (json : Yojson.Safe.t) : unit =
   match json |> member "op" |> to_int_option with
   | Some 2 -> handle_ready t sw (json |> member "d")
   | Some 4 -> handle_session_description t (json |> member "d")
+  | Some 5 -> (
+      let d = json |> member "d" in
+      match int_option d "ssrc" with
+      | Some ssrc ->
+          (match d |> member "user_id" |> to_string_option with
+          | Some user_id -> register_ssrc t ~ssrc ~user_id
+          | None -> ());
+          let speaking =
+            match int_option d "speaking" with
+            | Some value -> value <> 0
+            | None -> false
+          in
+          set_speaking t ~ssrc ~speaking
+      | None -> ())
   | Some 6 -> t.acked <- true
   | Some 8 -> (
       match
@@ -969,6 +1433,7 @@ let rec manager (t : t) (first : bool) : unit =
           udp.udp_close ();
           t.udp <- None
       | None -> ());
+      t.udp_loop_started <- false;
       Player.stop t.player;
       match outcome with
       | `Stopped -> set_state t Closed
@@ -1271,7 +1736,18 @@ let create ~(sw : Eio.Switch.t) ~(net : 'a Eio.Net.t)
       cond_mutex = Eio.Mutex.create ();
       ws_send_mutex = Eio.Mutex.create ();
       state_handlers = Atomic.make [];
+      state_mutex = Eio.Mutex.create ();
+      state_cond = Eio.Condition.create ();
       player = Player.create ();
+      maps_mutex = Eio.Mutex.create ();
+      ssrc_users = Ssrc_map.create ();
+      speaking_map = Speaking.create ();
+      dave_generation = Atomic.make 0;
+      receive_mutex = Eio.Mutex.create ();
+      receive_cond = Eio.Condition.create ();
+      received = Queue.create ();
+      receive_enabled = true;
+      udp_loop_started = false;
     }
   in
   Player.attach t.player (fun () -> start_player t);
