@@ -1,5 +1,224 @@
 type state = Disconnected | Connecting | Connected | Reconnecting | Closed
 
+module Player = struct
+  type state = Idle | Playing | Paused
+  type resource_state = Pending | Playing | Paused | Finished
+
+  type source =
+    | Pcm of (unit -> int array option)
+    | Pcm_frames of int array array
+    | Opus of (unit -> string option)
+    | Opus_frames of string array
+
+  type resource = {
+    id : int;
+    source : source;
+    mutable state : resource_state;
+    mutable position : int;
+    metadata : (string * string) list;
+  }
+
+  type frame = Pcm_frame of int array | Opus_frame of string
+
+  type t = {
+    queue : resource Queue.t;
+    mutable current : resource option;
+    mutable state : state;
+    mutable volume : float;
+    mutable next_id : int;
+    mutable running : bool;
+    mutable start : unit -> unit;
+    mutex : Eio.Mutex.t;
+    cond : Eio.Condition.t;
+  }
+
+  let create () =
+    {
+      queue = Queue.create ();
+      current = None;
+      state = Idle;
+      volume = 1.;
+      next_id = 1;
+      running = false;
+      start = (fun () -> ());
+      mutex = Eio.Mutex.create ();
+      cond = Eio.Condition.create ();
+    }
+
+  let attach (p : t) (start : unit -> unit) : unit = p.start <- start
+  let state (p : t) : state = Eio.Mutex.use_ro p.mutex (fun () -> p.state)
+  let volume (p : t) : float = Eio.Mutex.use_ro p.mutex (fun () -> p.volume)
+
+  let current (p : t) : resource option =
+    Eio.Mutex.use_ro p.mutex (fun () -> p.current)
+
+  let resource_id (r : resource) : int = r.id
+  let resource_state (r : resource) : resource_state = r.state
+  let resource_position (r : resource) : int = r.position
+  let resource_metadata (r : resource) : (string * string) list = r.metadata
+
+  let clamp_volume (v : float) : float =
+    if v < 0. then 0. else if v > 1. then 1. else v
+
+  let set_volume (p : t) (v : float) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        p.volume <- clamp_volume v)
+
+  let promote (p : t) : unit =
+    if Queue.is_empty p.queue then begin
+      p.current <- None;
+      p.state <- Idle
+    end
+    else begin
+      let resource = Queue.pop p.queue in
+      resource.state <- Playing;
+      p.current <- Some resource;
+      p.state <- Playing
+    end
+
+  let enqueue (p : t) ?(metadata = []) (source : source) : resource =
+    let resource, start =
+      Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+          let resource =
+            { id = p.next_id; source; state = Pending; position = 0; metadata }
+          in
+          p.next_id <- p.next_id + 1;
+          match p.current with
+          | None ->
+              resource.state <- Playing;
+              p.current <- Some resource;
+              p.state <- Playing;
+              (resource, true)
+          | Some _ ->
+              Queue.add resource p.queue;
+              (resource, false))
+    in
+    if start then p.start ();
+    resource
+
+  let pause (p : t) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        match p.current with
+        | Some resource when resource.state = Playing ->
+            resource.state <- Paused;
+            p.state <- Paused;
+            Eio.Condition.broadcast p.cond
+        | _ -> ())
+
+  let resume (p : t) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        match p.current with
+        | Some resource when resource.state = Paused ->
+            resource.state <- Playing;
+            p.state <- Playing;
+            Eio.Condition.broadcast p.cond
+        | _ -> ())
+
+  let skip (p : t) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        (match p.current with Some r -> r.state <- Finished | None -> ());
+        promote p;
+        Eio.Condition.broadcast p.cond)
+
+  let stop (p : t) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        (match p.current with Some r -> r.state <- Finished | None -> ());
+        Queue.iter (fun (r : resource) -> r.state <- Finished) p.queue;
+        Queue.clear p.queue;
+        p.current <- None;
+        p.state <- Idle;
+        Eio.Condition.broadcast p.cond)
+
+  let clear (p : t) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        Queue.iter (fun (r : resource) -> r.state <- Finished) p.queue;
+        Queue.clear p.queue)
+
+  let seek (p : t) (position : int) : bool =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        match p.current with
+        | Some ({ source = Pcm_frames frames; _ } as resource) ->
+            resource.position <- max 0 (min position (Array.length frames));
+            true
+        | Some ({ source = Opus_frames frames; _ } as resource) ->
+            resource.position <- max 0 (min position (Array.length frames));
+            true
+        | Some _ | None -> false)
+
+  let continue (p : t) (resource : resource) : bool =
+    Eio.Mutex.use_ro p.mutex (fun () ->
+        resource.state <> Finished && p.current == Some resource)
+
+  let wait_unpaused (p : t) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        while p.state = Paused do
+          Eio.Condition.await p.cond p.mutex
+        done)
+
+  let advance (p : t) (resource : resource) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        resource.position <- resource.position + 1)
+
+  let next_frame (p : t) (resource : resource) : frame option =
+    match resource.source with
+    | Pcm source -> (
+        match source () with
+        | Some pcm ->
+            advance p resource;
+            Some (Pcm_frame pcm)
+        | None -> None)
+    | Opus source -> (
+        match source () with
+        | Some opus ->
+            advance p resource;
+            Some (Opus_frame opus)
+        | None -> None)
+    | Pcm_frames frames ->
+        Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+            if resource.position >= Array.length frames then None
+            else begin
+              let pcm = frames.(resource.position) in
+              resource.position <- resource.position + 1;
+              Some (Pcm_frame pcm)
+            end)
+    | Opus_frames frames ->
+        Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+            if resource.position >= Array.length frames then None
+            else begin
+              let opus = frames.(resource.position) in
+              resource.position <- resource.position + 1;
+              Some (Opus_frame opus)
+            end)
+
+  let finish (p : t) (resource : resource) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        if resource.state <> Finished then resource.state <- Finished;
+        if p.current == Some resource then promote p;
+        Eio.Condition.broadcast p.cond)
+
+  let take_current (p : t) : resource option =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        match p.current with
+        | Some resource when resource.state <> Finished -> Some resource
+        | Some _ ->
+            promote p;
+            p.current
+        | None ->
+            promote p;
+            p.current)
+
+  let claim (p : t) : bool =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () ->
+        if p.running then false
+        else begin
+          p.running <- true;
+          true
+        end)
+
+  let release (p : t) : unit =
+    Eio.Mutex.use_rw ~protect:true p.mutex (fun () -> p.running <- false)
+end
+
 type udp = {
   udp_send : Cstruct.t list -> unit;
   udp_recv : Cstruct.t -> Eio.Net.Sockaddr.datagram * int;
@@ -46,6 +265,7 @@ type t = {
   cond_mutex : Eio.Mutex.t;
   ws_send_mutex : Eio.Mutex.t;
   state_handlers : (t -> state -> unit) list Atomic.t;
+  player : Player.t;
 }
 
 let guild_id (t : t) : string = t.guild_id
@@ -54,6 +274,7 @@ let state (t : t) : state = t.state
 let ssrc (t : t) : int option = t.ssrc
 let self_mute (t : t) : bool = t.self_mute
 let self_deaf (t : t) : bool = t.self_deaf
+let player (t : t) : Player.t = t.player
 
 let on_state_change (t : t) (f : t -> state -> unit) : unit =
   let rec add () =
@@ -315,7 +536,7 @@ let dave_init (t : t) (version : int) : unit =
   end
   else if t.dave_initialized = Some version then ()
   else begin
-    (match t.dave with
+      (match t.dave with
     | Some session -> P_dave.session_destroy session
     | None -> ());
     let session = P_dave.session_create "" in
@@ -748,6 +969,7 @@ let rec manager (t : t) (first : bool) : unit =
           udp.udp_close ();
           t.udp <- None
       | None -> ());
+      Player.stop t.player;
       match outcome with
       | `Stopped -> set_state t Closed
       | `Fatal -> set_state t Closed
@@ -774,60 +996,6 @@ let rec manager (t : t) (first : bool) : unit =
           end
     end
   end
-
-let create ~(sw : Eio.Switch.t) ~(net : 'a Eio.Net.t)
-    ~(clock : [ `Clock of float ] Eio.Time.clock) ~(user_id : string)
-    ~(session_id : string option) ~(guild_id : string) ~(channel_id : string)
-    ?(self_mute = false) ?(self_deaf = false)
-    ~(send_gateway : Yojson.Safe.t -> unit) () : t =
-  let connect_ws ~sw url = Discord_private.P_ws.connect ~sw ~net ~url in
-  let make_udp ~sw ~ip ~port = setup_udp ~net ~sw ~ip ~port in
-  let t =
-    {
-      sw;
-      connect_ws;
-      make_udp;
-      clock;
-      user_id;
-      guild_id;
-      channel_id;
-      self_mute;
-      self_deaf;
-      send_gateway;
-      state = Disconnected;
-      session_id;
-      server = None;
-      ssrc = None;
-      stopping = false;
-      voice_sw = None;
-      conn = None;
-      udp = None;
-      key = None;
-      mode = None;
-      dave = None;
-      dave_version = 0;
-      dave_initialized = None;
-      dave_external_sender = None;
-      dave_ready = false;
-      encryptor = None;
-      sequence = 0;
-      timestamp = 0;
-      nonce = 0;
-      last_seq = -1;
-      acked = true;
-      heartbeat_interval = None;
-      speaking = false;
-      recognized_users = Hashtbl.create 0;
-      pending_transitions = Hashtbl.create 0;
-      cond = Eio.Condition.create ();
-      cond_mutex = Eio.Mutex.create ();
-      ws_send_mutex = Eio.Mutex.create ();
-      state_handlers = Atomic.make [];
-    }
-  in
-  set_state t Connecting;
-  Eio.Fiber.fork ~sw (fun () -> manager t false);
-  t
 
 let send_audio (t : t) (opus : string) : bool =
   match (t.conn, t.udp, t.key, t.mode, t.ssrc) with
@@ -878,8 +1046,241 @@ let next_deadline (t : t) (deadline : float) : float =
   if next > now then Eio.Time.sleep t.clock (next -. now);
   next
 
+type playback = {
+  encoder : P_opus.encoder option ref;
+  decoder : P_opus.decoder option ref;
+  speaking : bool ref;
+  warned : bool ref;
+}
+
+let apply_volume (volume : float) (pcm : int array) : int array =
+  if volume = 1. then pcm
+  else
+    Array.map
+      (fun sample ->
+        let value = int_of_float (float_of_int sample *. volume) in
+        if value < -32768 then -32768
+        else if value > 32767 then 32767
+        else value)
+      pcm
+
+let playback_warn (ctx : playback) (message : string) : unit =
+  if not !(ctx.warned) then begin
+    ctx.warned := true;
+    prerr_endline ("discordml: voice: " ^ message)
+  end
+
+let playback_encoder (ctx : playback) : P_opus.encoder =
+  match !(ctx.encoder) with
+  | Some encoder -> encoder
+  | None ->
+      let encoder = P_opus.encoder_create () in
+      ctx.encoder := Some encoder;
+      encoder
+
+let playback_decoder (ctx : playback) : P_opus.decoder =
+  match !(ctx.decoder) with
+  | Some decoder -> decoder
+  | None ->
+      let decoder = P_opus.decoder_create () in
+      ctx.decoder := Some decoder;
+      decoder
+
+let playback_start_speaking (t : t) (ctx : playback) : unit =
+  if not !(ctx.speaking) then ctx.speaking := send_speaking t ~speaking:true
+
+let playback_stop_speaking (t : t) (ctx : playback) : unit =
+  if !(ctx.speaking) then begin
+    ctx.speaking := false;
+    (try ignore (send_speaking t ~speaking:false) with _ -> ());
+    t.speaking <- false
+  end
+
+let playback_silence (t : t) (ctx : playback) (deadline : float) : unit =
+  if !(ctx.speaking) then begin
+    let deadline = ref deadline in
+    for _ = 1 to 5 do
+      if not (send_audio t "\xF8\xFF\xFE") then
+        playback_warn ctx "could not send end-of-stream silence";
+      deadline := next_deadline t !deadline
+    done;
+    playback_stop_speaking t ctx
+  end
+
+let send_playback_frame (t : t) (ctx : playback) (frame : Player.frame) : unit =
+  let volume = Player.volume t.player in
+  match frame with
+  | Player.Pcm_frame pcm ->
+      if Array.length pcm <> playback_frame_length then
+        playback_warn ctx
+          ("skipping PCM frame with "
+          ^ string_of_int (Array.length pcm)
+          ^ " samples; expected "
+          ^ string_of_int playback_frame_length)
+      else begin
+        playback_start_speaking t ctx;
+        let payload =
+          P_opus.encode (playback_encoder ctx) (apply_volume volume pcm)
+        in
+        if not (send_audio t payload) then
+          playback_warn ctx "skipping frame that could not be sent"
+      end
+  | Player.Opus_frame opus ->
+      playback_start_speaking t ctx;
+      let payload =
+        if volume = 1. then opus
+        else begin
+          let pcm = P_opus.decode (playback_decoder ctx) opus in
+          P_opus.encode (playback_encoder ctx) (apply_volume volume pcm)
+        end
+      in
+      if not (send_audio t payload) then
+        playback_warn ctx "skipping frame that could not be sent"
+
+let play_resource (t : t) (resource : Player.resource) : unit =
+  let ctx =
+    {
+      encoder = ref None;
+      decoder = ref None;
+      speaking = ref false;
+      warned = ref false;
+    }
+  in
+  let requires_opus =
+    match resource.Player.source with
+    | Player.Pcm _ | Player.Pcm_frames _ -> true
+    | Player.Opus _ | Player.Opus_frames _ -> false
+  in
+  if requires_opus && not (P_opus.available ()) then
+    playback_warn ctx ("playback unavailable: " ^ P_opus.load_error ())
+  else
+    Fun.protect
+      ~finally:(fun () ->
+        (try playback_stop_speaking t ctx with _ -> ());
+        (match !(ctx.encoder) with
+        | Some encoder -> P_opus.encoder_destroy encoder
+        | None -> ());
+        match !(ctx.decoder) with
+        | Some decoder -> P_opus.decoder_destroy decoder
+        | None -> ())
+      (fun () ->
+        let rec loop deadline =
+          if not (Player.continue t.player resource) then ()
+          else begin
+            Player.wait_unpaused t.player;
+            if not (Player.continue t.player resource) then ()
+            else
+              match
+                try Ok (Player.next_frame t.player resource) with
+                | Eio.Cancel.Cancelled _ as exn -> raise exn
+                | exn -> Error exn
+              with
+              | Error exn ->
+                  playback_warn ctx
+                    ("audio source stopped: " ^ Printexc.to_string exn)
+              | Ok None -> playback_silence t ctx deadline
+              | Ok (Some frame) ->
+                  (try send_playback_frame t ctx frame with
+                  | Eio.Cancel.Cancelled _ as exn -> raise exn
+                  | exn ->
+                      playback_warn ctx
+                        ("skipping frame that could not be played: "
+                       ^ Printexc.to_string exn));
+                  loop (next_deadline t deadline)
+          end
+        in
+        try loop (Eio.Time.now t.clock) with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn ->
+            prerr_endline
+              ("discordml: voice: playback stopped: " ^ Printexc.to_string exn))
+
+let playback_loop (t : t) : unit =
+  Fun.protect
+    ~finally:(fun () -> Player.release t.player)
+    (fun () ->
+      let rec loop () =
+        match Player.take_current t.player with
+        | None -> ()
+        | Some resource ->
+            play_resource t resource;
+            Player.finish t.player resource;
+            loop ()
+      in
+      loop ())
+
+let start_player (t : t) : unit =
+  if Player.claim t.player then
+    match t.voice_sw with
+    | Some sw when t.state = Connected && not t.stopping -> (
+        try
+          Eio.Fiber.fork_daemon ~sw (fun () ->
+              playback_loop t;
+              `Stop_daemon)
+        with exn ->
+          Player.release t.player;
+          prerr_endline
+            ("discordml: voice: playback stopped: " ^ Printexc.to_string exn))
+    | _ -> Player.release t.player
+
+let create ~(sw : Eio.Switch.t) ~(net : 'a Eio.Net.t)
+    ~(clock : [ `Clock of float ] Eio.Time.clock) ~(user_id : string)
+    ~(session_id : string option) ~(guild_id : string) ~(channel_id : string)
+    ?(self_mute = false) ?(self_deaf = false)
+    ~(send_gateway : Yojson.Safe.t -> unit) () : t =
+  let connect_ws ~sw url = Discord_private.P_ws.connect ~sw ~net ~url in
+  let make_udp ~sw ~ip ~port = setup_udp ~net ~sw ~ip ~port in
+  let t =
+    {
+      sw;
+      connect_ws;
+      make_udp;
+      clock;
+      user_id;
+      guild_id;
+      channel_id;
+      self_mute;
+      self_deaf;
+      send_gateway;
+      state = Disconnected;
+      session_id;
+      server = None;
+      ssrc = None;
+      stopping = false;
+      voice_sw = None;
+      conn = None;
+      udp = None;
+      key = None;
+      mode = None;
+      dave = None;
+      dave_version = 0;
+      dave_initialized = None;
+      dave_external_sender = None;
+      dave_ready = false;
+      encryptor = None;
+      sequence = 0;
+      timestamp = 0;
+      nonce = 0;
+      last_seq = -1;
+      acked = true;
+      heartbeat_interval = None;
+      speaking = false;
+      recognized_users = Hashtbl.create 0;
+      pending_transitions = Hashtbl.create 0;
+      cond = Eio.Condition.create ();
+      cond_mutex = Eio.Mutex.create ();
+      ws_send_mutex = Eio.Mutex.create ();
+      state_handlers = Atomic.make [];
+      player = Player.create ();
+    }
+  in
+  Player.attach t.player (fun () -> start_player t);
+  set_state t Connecting;
+  Eio.Fiber.fork ~sw (fun () -> manager t false);
+  t
+
 let play (t : t) ~(source : unit -> int array option) : unit =
-  let sw =
+  let _sw =
     match t.voice_sw with
     | Some sw when t.state = Connected && not t.stopping -> sw
     | _ ->
@@ -888,74 +1289,7 @@ let play (t : t) ~(source : unit -> int array option) : unit =
            play"
   in
   if not (P_opus.available ()) then failwith ("voice: " ^ P_opus.load_error ());
-  Eio.Fiber.fork ~sw (fun () ->
-      let encoder = P_opus.encoder_create () in
-      let speaking = ref false in
-      let warned_bad_frame = ref false in
-      let warned_send_failure = ref false in
-      let warn_once (warned : bool ref) message =
-        if not !warned then begin
-          warned := true;
-          prerr_endline ("discordml: voice: " ^ message)
-        end
-      in
-      let start_speaking () =
-        if not !speaking then speaking := send_speaking t ~speaking:true
-      in
-      let stop_speaking () =
-        if !speaking then begin
-          speaking := false;
-          (try ignore (send_speaking t ~speaking:false) with _ -> ());
-          t.speaking <- false
-        end
-      in
-      let play_silence deadline =
-        if !speaking then begin
-          let deadline = ref deadline in
-          for _ = 1 to 5 do
-            if not (send_audio t "\xF8\xFF\xFE") then
-              warn_once warned_send_failure
-                "could not send end-of-stream silence";
-            deadline := next_deadline t !deadline
-          done;
-          stop_speaking ()
-        end
-      in
-      Fun.protect
-        ~finally:(fun () ->
-          (try stop_speaking () with _ -> ());
-          P_opus.encoder_destroy encoder)
-        (fun () ->
-          let rec loop deadline =
-            match source () with
-            | None -> play_silence deadline
-            | Some pcm ->
-                if Array.length pcm = playback_frame_length then begin
-                  start_speaking ();
-                  try
-                    if not (send_audio t (P_opus.encode encoder pcm)) then
-                      warn_once warned_send_failure
-                        "skipping frame that could not be sent"
-                  with
-                  | Eio.Cancel.Cancelled _ as exn -> raise exn
-                  | exn ->
-                      warn_once warned_bad_frame
-                        ("skipping frame that could not be encoded or sent: "
-                       ^ Printexc.to_string exn)
-                end
-                else
-                  warn_once warned_bad_frame
-                    ("skipping PCM frame with "
-                    ^ string_of_int (Array.length pcm)
-                    ^ " samples; expected "
-                    ^ string_of_int playback_frame_length);
-                loop (next_deadline t deadline)
-          in
-          try loop (Eio.Time.now t.clock) with
-          | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn ->
-              prerr_endline
-                ("discordml: voice: playback stopped: " ^ Printexc.to_string exn)))
+  ignore (Player.enqueue t.player (Player.Pcm source))
 
 let set_self_mute (t : t) (mute : bool) : unit =
   t.self_mute <- mute;
