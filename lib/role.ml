@@ -227,6 +227,7 @@ include (
       with
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
+      | Failure msg -> Error msg
 
     let decode (path : string) (resp : string) : t =
       match of_yojson (Yojson.Safe.from_string resp) with

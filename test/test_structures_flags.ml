@@ -163,7 +163,10 @@ let test_role_tags () =
     true;
   check_bool "role tag guild_connections"
     (Role.Tags.guild_connections tags)
-    false
+    false;
+  is_error "role malformed tags"
+    (Role.of_yojson (json {|{"id":"r","name":"Role","tags":"oops"}|}))
+  |> ignore
 
 let test_sticker_fields () =
   let sticker =
