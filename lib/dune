@@ -16,7 +16,9 @@
   embed
   emoji
   entitlement
+  enums
   event_payload
+  flags
   guild
   guild_ban
   guild_onboarding
