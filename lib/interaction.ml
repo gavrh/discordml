@@ -931,6 +931,10 @@ include (
       | Component.Mentionable_select select -> select_to_yojson select 7
       | Component.Channel_select select -> select_to_yojson select 8
       | Component.Text_input input -> text_input_to_yojson input
+      | ( Component.Section _ | Component.Text_display _ | Component.Thumbnail _
+        | Component.Media_gallery _ | Component.File _ | Component.Separator _
+        | Component.Container _ | Component.Label _ ) as component ->
+          Component.to_yojson component
       | Component.Unknown unknown -> `Assoc [ ("type", `Int unknown) ]
 
     let mention_parse_to_string = function

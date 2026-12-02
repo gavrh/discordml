@@ -35,6 +35,109 @@ module type Component = sig
     val of_yojson : Yojson.Safe.t -> (t, string) result
   end
 
+  module Unfurled_media_item : sig
+    type t = {
+      url : string;
+      proxy_url : string option;
+      height : int option;
+      width : int option;
+      content_type : string option;
+      attachment_id : string option;
+    }
+
+    val url : t -> string
+    val proxy_url : t -> string option
+    val height : t -> int option
+    val width : t -> int option
+    val content_type : t -> string option
+    val attachment_id : t -> string option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module Media_gallery_item : sig
+    type t = {
+      media : Unfurled_media_item.t;
+      description : string option;
+      spoiler : bool;
+    }
+
+    val media : t -> Unfurled_media_item.t
+    val description : t -> string option
+    val spoiler : t -> bool
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module Text_display : sig
+    type t = { id : int option; content : string }
+
+    val id : t -> int option
+    val content : t -> string
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module Thumbnail : sig
+    type t = {
+      id : int option;
+      media : Unfurled_media_item.t;
+      description : string option;
+      spoiler : bool;
+    }
+
+    val id : t -> int option
+    val media : t -> Unfurled_media_item.t
+    val description : t -> string option
+    val spoiler : t -> bool
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module Media_gallery : sig
+    type t = { id : int option; items : Media_gallery_item.t list }
+
+    val id : t -> int option
+    val items : t -> Media_gallery_item.t list
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module File : sig
+    type t = {
+      id : int option;
+      file : Unfurled_media_item.t;
+      spoiler : bool;
+      name : string option;
+      size : int option;
+    }
+
+    val id : t -> int option
+    val file : t -> Unfurled_media_item.t
+    val spoiler : t -> bool
+    val name : t -> string option
+    val size : t -> int option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module Separator : sig
+    type t = { id : int option; divider : bool; spacing : int }
+
+    val id : t -> int option
+    val divider : t -> bool
+    val spacing : t -> int
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   module Button : sig
     type t = {
       style : button_style;
@@ -119,7 +222,31 @@ module type Component = sig
     | Mentionable_select of Select.t
     | Channel_select of Select.t
     | Text_input of Text_input.t
+    | Section of section
+    | Text_display of Text_display.t
+    | Thumbnail of Thumbnail.t
+    | Media_gallery of Media_gallery.t
+    | File of File.t
+    | Separator of Separator.t
+    | Container of container
+    | Label of label
     | Unknown of int
+
+  and section = { id : int option; components : t list; accessory : t option }
+
+  and container = {
+    id : int option;
+    components : t list;
+    accent_color : int option;
+    spoiler : bool;
+  }
+
+  and label = {
+    id : int option;
+    label : string;
+    description : string option;
+    component : t;
+  }
 
   val type_of : t -> int
   val pp : Format.formatter -> t -> unit
@@ -218,6 +345,225 @@ include (
               id = json |> member "id" |> to_string;
               type_ =
                 default_value_type_of_string (json |> member "type" |> to_string);
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
+    module Unfurled_media_item = struct
+      type t = {
+        url : string;
+        proxy_url : string option;
+        height : int option;
+        width : int option;
+        content_type : string option;
+        attachment_id : string option;
+      }
+      [@@deriving show, eq]
+
+      let url (m : t) : string = m.url
+      let proxy_url (m : t) : string option = m.proxy_url
+      let height (m : t) : int option = m.height
+      let width (m : t) : int option = m.width
+      let content_type (m : t) : string option = m.content_type
+      let attachment_id (m : t) : string option = m.attachment_id
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              url = json |> member "url" |> to_string;
+              proxy_url = json |> member "proxy_url" |> to_string_option;
+              height = json |> member "height" |> to_int_option;
+              width = json |> member "width" |> to_int_option;
+              content_type = json |> member "content_type" |> to_string_option;
+              attachment_id = json |> member "attachment_id" |> to_string_option;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
+    module Media_gallery_item = struct
+      type t = {
+        media : Unfurled_media_item.t;
+        description : string option;
+        spoiler : bool;
+      }
+      [@@deriving show, eq]
+
+      let media (m : t) : Unfurled_media_item.t = m.media
+      let description (m : t) : string option = m.description
+      let spoiler (m : t) : bool = m.spoiler
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let media =
+            match Unfurled_media_item.of_yojson (json |> member "media") with
+            | Ok media -> media
+            | Error msg -> raise (Failure msg)
+          in
+          Ok
+            {
+              media;
+              description = json |> member "description" |> to_string_option;
+              spoiler =
+                json |> member "spoiler" |> to_bool_option
+                |> Option.value ~default:false;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+    end
+
+    module Text_display = struct
+      type t = { id : int option; content : string } [@@deriving show, eq]
+
+      let id (t : t) : int option = t.id
+      let content (t : t) : string = t.content
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              id = json |> member "id" |> to_int_option;
+              content = json |> member "content" |> to_string;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
+    module Thumbnail = struct
+      type t = {
+        id : int option;
+        media : Unfurled_media_item.t;
+        description : string option;
+        spoiler : bool;
+      }
+      [@@deriving show, eq]
+
+      let id (t : t) : int option = t.id
+      let media (t : t) : Unfurled_media_item.t = t.media
+      let description (t : t) : string option = t.description
+      let spoiler (t : t) : bool = t.spoiler
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let media =
+            match Unfurled_media_item.of_yojson (json |> member "media") with
+            | Ok media -> media
+            | Error msg -> raise (Failure msg)
+          in
+          Ok
+            {
+              id = json |> member "id" |> to_int_option;
+              media;
+              description = json |> member "description" |> to_string_option;
+              spoiler =
+                json |> member "spoiler" |> to_bool_option
+                |> Option.value ~default:false;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+    end
+
+    module Media_gallery = struct
+      type t = { id : int option; items : Media_gallery_item.t list }
+      [@@deriving show, eq]
+
+      let id (m : t) : int option = m.id
+      let items (m : t) : Media_gallery_item.t list = m.items
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let items =
+            match json |> member "items" with
+            | `List values ->
+                List.map
+                  (fun value ->
+                    match Media_gallery_item.of_yojson value with
+                    | Ok item -> item
+                    | Error msg -> raise (Failure msg))
+                  values
+            | _ -> []
+          in
+          Ok { id = json |> member "id" |> to_int_option; items }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+    end
+
+    module File = struct
+      type t = {
+        id : int option;
+        file : Unfurled_media_item.t;
+        spoiler : bool;
+        name : string option;
+        size : int option;
+      }
+      [@@deriving show, eq]
+
+      let id (f : t) : int option = f.id
+      let file (f : t) : Unfurled_media_item.t = f.file
+      let spoiler (f : t) : bool = f.spoiler
+      let name (f : t) : string option = f.name
+      let size (f : t) : int option = f.size
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let file =
+            match Unfurled_media_item.of_yojson (json |> member "file") with
+            | Ok file -> file
+            | Error msg -> raise (Failure msg)
+          in
+          Ok
+            {
+              id = json |> member "id" |> to_int_option;
+              file;
+              spoiler =
+                json |> member "spoiler" |> to_bool_option
+                |> Option.value ~default:false;
+              name = json |> member "name" |> to_string_option;
+              size = json |> member "size" |> to_int_option;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+    end
+
+    module Separator = struct
+      type t = { id : int option; divider : bool; spacing : int }
+      [@@deriving show, eq]
+
+      let id (s : t) : int option = s.id
+      let divider (s : t) : bool = s.divider
+      let spacing (s : t) : int = s.spacing
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              id = json |> member "id" |> to_int_option;
+              divider =
+                json |> member "divider" |> to_bool_option
+                |> Option.value ~default:true;
+              spacing =
+                json |> member "spacing" |> to_int_option
+                |> Option.value ~default:1;
             }
         with
         | Type_error (msg, _) -> Error msg
@@ -408,7 +754,31 @@ include (
       | Mentionable_select of Select.t
       | Channel_select of Select.t
       | Text_input of Text_input.t
+      | Section of section
+      | Text_display of Text_display.t
+      | Thumbnail of Thumbnail.t
+      | Media_gallery of Media_gallery.t
+      | File of File.t
+      | Separator of Separator.t
+      | Container of container
+      | Label of label
       | Unknown of int
+
+    and section = { id : int option; components : t list; accessory : t option }
+
+    and container = {
+      id : int option;
+      components : t list;
+      accent_color : int option;
+      spoiler : bool;
+    }
+
+    and label = {
+      id : int option;
+      label : string;
+      description : string option;
+      component : t;
+    }
     [@@deriving show, eq]
 
     let type_of = function
@@ -420,6 +790,14 @@ include (
       | Role_select _ -> 6
       | Mentionable_select _ -> 7
       | Channel_select _ -> 8
+      | Section _ -> 9
+      | Text_display _ -> 10
+      | Thumbnail _ -> 11
+      | Media_gallery _ -> 12
+      | File _ -> 13
+      | Separator _ -> 14
+      | Container _ -> 17
+      | Label _ -> 18
       | Unknown n -> n
 
     let rec of_yojson (json : Yojson.Safe.t) : (t, string) result =
@@ -470,6 +848,90 @@ include (
             match Select.of_yojson json with
             | Ok select -> Ok (Channel_select select)
             | Error msg -> Error msg)
+        | 9 ->
+            let components =
+              match json |> member "components" with
+              | `List values ->
+                  List.map
+                    (fun value ->
+                      match of_yojson value with
+                      | Ok component -> component
+                      | Error msg -> raise (Failure msg))
+                    values
+              | _ -> []
+            in
+            let accessory =
+              match json |> member "accessory" with
+              | `Null -> None
+              | value -> (
+                  match of_yojson value with
+                  | Ok component -> Some component
+                  | Error msg -> raise (Failure msg))
+            in
+            Ok
+              (Section
+                 {
+                   id = json |> member "id" |> to_int_option;
+                   components;
+                   accessory;
+                 })
+        | 10 -> (
+            match Text_display.of_yojson json with
+            | Ok display -> Ok (Text_display display)
+            | Error msg -> Error msg)
+        | 11 -> (
+            match Thumbnail.of_yojson json with
+            | Ok thumbnail -> Ok (Thumbnail thumbnail)
+            | Error msg -> Error msg)
+        | 12 -> (
+            match Media_gallery.of_yojson json with
+            | Ok gallery -> Ok (Media_gallery gallery)
+            | Error msg -> Error msg)
+        | 13 -> (
+            match File.of_yojson json with
+            | Ok file -> Ok (File file)
+            | Error msg -> Error msg)
+        | 14 -> (
+            match Separator.of_yojson json with
+            | Ok separator -> Ok (Separator separator)
+            | Error msg -> Error msg)
+        | 17 ->
+            let components =
+              match json |> member "components" with
+              | `List values ->
+                  List.map
+                    (fun value ->
+                      match of_yojson value with
+                      | Ok component -> component
+                      | Error msg -> raise (Failure msg))
+                    values
+              | _ -> []
+            in
+            Ok
+              (Container
+                 {
+                   id = json |> member "id" |> to_int_option;
+                   components;
+                   accent_color = json |> member "accent_color" |> to_int_option;
+                   spoiler =
+                     json |> member "spoiler" |> to_bool_option
+                     |> Option.value ~default:false;
+                 })
+        | 18 ->
+            let component =
+              match of_yojson (json |> member "component") with
+              | Ok component -> component
+              | Error msg -> raise (Failure msg)
+            in
+            Ok
+              (Label
+                 {
+                   id = json |> member "id" |> to_int_option;
+                   label = json |> member "label" |> to_string;
+                   description =
+                     json |> member "description" |> to_string_option;
+                   component;
+                 })
         | n -> Ok (Unknown n)
       with
       | Type_error (msg, _) -> Error msg
@@ -590,7 +1052,109 @@ include (
         @ optional_string "value" (Text_input.value input)
         @ optional_string "placeholder" (Text_input.placeholder input))
 
-    let rec to_yojson (component : t) : Yojson.Safe.t =
+    let unfurled_media_item_to_yojson (media : Unfurled_media_item.t) :
+        Yojson.Safe.t =
+      `Assoc
+        ([ ("url", `String (Unfurled_media_item.url media)) ]
+        @ optional_string "proxy_url" (Unfurled_media_item.proxy_url media)
+        @ optional_int "height" (Unfurled_media_item.height media)
+        @ optional_int "width" (Unfurled_media_item.width media)
+        @ optional_string "content_type"
+            (Unfurled_media_item.content_type media)
+        @ optional_string "attachment_id"
+            (Unfurled_media_item.attachment_id media))
+
+    let media_gallery_item_to_yojson (item : Media_gallery_item.t) :
+        Yojson.Safe.t =
+      `Assoc
+        ([
+           ( "media",
+             unfurled_media_item_to_yojson (Media_gallery_item.media item) );
+           ("spoiler", `Bool (Media_gallery_item.spoiler item));
+         ]
+        @ optional_string "description" (Media_gallery_item.description item))
+
+    let text_display_to_yojson (display : Text_display.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 10); ("content", `String (Text_display.content display));
+         ]
+        @ optional_int "id" (Text_display.id display))
+
+    let thumbnail_to_yojson (thumbnail : Thumbnail.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 11);
+           ("media", unfurled_media_item_to_yojson (Thumbnail.media thumbnail));
+           ("spoiler", `Bool (Thumbnail.spoiler thumbnail));
+         ]
+        @ optional_int "id" (Thumbnail.id thumbnail)
+        @ optional_string "description" (Thumbnail.description thumbnail))
+
+    let media_gallery_to_yojson (gallery : Media_gallery.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 12);
+           ( "items",
+             `List
+               (List.map media_gallery_item_to_yojson
+                  (Media_gallery.items gallery)) );
+         ]
+        @ optional_int "id" (Media_gallery.id gallery))
+
+    let file_to_yojson (file : File.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 13);
+           ("file", unfurled_media_item_to_yojson (File.file file));
+           ("spoiler", `Bool (File.spoiler file));
+         ]
+        @ optional_int "id" (File.id file)
+        @ optional_string "name" (File.name file)
+        @ optional_int "size" (File.size file))
+
+    let separator_to_yojson (separator : Separator.t) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 14);
+           ("divider", `Bool (Separator.divider separator));
+           ("spacing", `Int (Separator.spacing separator));
+         ]
+        @ optional_int "id" (Separator.id separator))
+
+    let rec section_to_yojson (value : section) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 9);
+           ("components", `List (List.map to_yojson value.components));
+         ]
+        @ optional_int "id" value.id
+        @
+        match value.accessory with
+        | None -> []
+        | Some accessory -> [ ("accessory", to_yojson accessory) ])
+
+    and container_to_yojson (value : container) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 17);
+           ("components", `List (List.map to_yojson value.components));
+           ("spoiler", `Bool value.spoiler);
+         ]
+        @ optional_int "id" value.id
+        @ optional_int "accent_color" value.accent_color)
+
+    and label_to_yojson (value : label) : Yojson.Safe.t =
+      `Assoc
+        ([
+           ("type", `Int 18);
+           ("label", `String value.label);
+           ("component", to_yojson value.component);
+         ]
+        @ optional_int "id" value.id
+        @ optional_string "description" value.description)
+
+    and to_yojson (component : t) : Yojson.Safe.t =
       match component with
       | Action_row children ->
           `Assoc
@@ -605,6 +1169,14 @@ include (
       | Mentionable_select select -> select_to_yojson select 7
       | Channel_select select -> select_to_yojson select 8
       | Text_input input -> text_input_to_yojson input
+      | Section value -> section_to_yojson value
+      | Text_display display -> text_display_to_yojson display
+      | Thumbnail thumbnail -> thumbnail_to_yojson thumbnail
+      | Media_gallery gallery -> media_gallery_to_yojson gallery
+      | File file -> file_to_yojson file
+      | Separator separator -> separator_to_yojson separator
+      | Container value -> container_to_yojson value
+      | Label value -> label_to_yojson value
       | Unknown unknown -> `Assoc [ ("type", `Int unknown) ]
   end :
     Component)
