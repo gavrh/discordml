@@ -11,6 +11,7 @@ module type Member = sig
   val pending : t -> bool
   val communication_disabled_until : t -> string option
   val avatar : t -> string option
+  val flags : t -> int
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val of_yojson_partial : user:User.t -> Yojson.Safe.t -> (t, string) result
   val fetch : Rest.t -> guild_id:string -> user_id:string -> t
@@ -127,6 +128,7 @@ include (
       pending : bool;
       communication_disabled_until : string option;
       avatar : string option;
+      flags : int;
     }
     [@@deriving show, eq]
 
@@ -143,6 +145,7 @@ include (
       m.communication_disabled_until
 
     let avatar (m : t) : string option = m.avatar
+    let flags (m : t) : int = m.flags
 
     let string_list (json : Yojson.Safe.t) : string list =
       match json with
@@ -173,6 +176,8 @@ include (
             communication_disabled_until =
               json |> member "communication_disabled_until" |> to_string_option;
             avatar = json |> member "avatar" |> to_string_option;
+            flags =
+              json |> member "flags" |> to_int_option |> Option.value ~default:0;
           }
       with
       | Type_error (msg, _) -> Error msg

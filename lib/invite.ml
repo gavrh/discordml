@@ -31,6 +31,11 @@ module type Invite = sig
     approximate_presence_count : int option;
     approximate_member_count : int option;
     expires_at : string option;
+    uses : int option;
+    max_uses : int option;
+    max_age : int option;
+    temporary : bool option;
+    created_at : string option;
     stage_instance : invite_stage_instance option;
     guild_scheduled_event : Guild_scheduled_event.t option;
   }
@@ -45,6 +50,11 @@ module type Invite = sig
   val approximate_presence_count : t -> int option
   val approximate_member_count : t -> int option
   val expires_at : t -> string option
+  val uses : t -> int option
+  val max_uses : t -> int option
+  val max_age : t -> int option
+  val temporary : t -> bool option
+  val created_at : t -> string option
   val stage_instance : t -> invite_stage_instance option
   val guild_scheduled_event : t -> Guild_scheduled_event.t option
   val pp : Format.formatter -> t -> unit
@@ -104,6 +114,11 @@ include (
       approximate_presence_count : int option;
       approximate_member_count : int option;
       expires_at : string option;
+      uses : int option;
+      max_uses : int option;
+      max_age : int option;
+      temporary : bool option;
+      created_at : string option;
       stage_instance : invite_stage_instance option;
       guild_scheduled_event : Guild_scheduled_event.t option;
     }
@@ -124,6 +139,11 @@ include (
       i.approximate_member_count
 
     let expires_at (i : t) : string option = i.expires_at
+    let uses (i : t) : int option = i.uses
+    let max_uses (i : t) : int option = i.max_uses
+    let max_age (i : t) : int option = i.max_age
+    let temporary (i : t) : bool option = i.temporary
+    let created_at (i : t) : string option = i.created_at
     let stage_instance (i : t) : invite_stage_instance option = i.stage_instance
 
     let guild_scheduled_event (i : t) : Guild_scheduled_event.t option =
@@ -217,6 +237,11 @@ include (
             approximate_member_count =
               json |> member "approximate_member_count" |> to_int_option;
             expires_at = json |> member "expires_at" |> to_string_option;
+            uses = json |> member "uses" |> to_int_option;
+            max_uses = json |> member "max_uses" |> to_int_option;
+            max_age = json |> member "max_age" |> to_int_option;
+            temporary = json |> member "temporary" |> to_bool_option;
+            created_at = json |> member "created_at" |> to_string_option;
             stage_instance;
             guild_scheduled_event =
               parse_opt json "guild_scheduled_event"

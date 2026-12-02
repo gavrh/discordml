@@ -803,8 +803,8 @@ let channel_last_message_id = function
   | Channel.Thread channel -> channel.Channel.last_message_id
   | Channel.Forum channel -> channel.Channel.last_message_id
   | Channel.Media channel -> channel.Channel.last_message_id
-  | Channel.Voice _ | Channel.Category _ | Channel.Stage _ | Channel.Unknown _
-  | Channel.Partial _ ->
+  | Channel.Voice _ | Channel.Category _ | Channel.Directory _ | Channel.Stage _
+  | Channel.Unknown _ | Channel.Partial _ ->
       None
 
 let check_channel_update name text expected_field =

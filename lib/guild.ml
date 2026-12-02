@@ -1,4 +1,21 @@
 module type Guild = sig
+  module Incidents_data : sig
+    type t = {
+      invites_disabled_until : string option;
+      dms_disabled_until : string option;
+      dm_spam_detected_at : string option;
+      raid_detected_at : string option;
+    }
+
+    val invites_disabled_until : t -> string option
+    val dms_disabled_until : t -> string option
+    val dm_spam_detected_at : t -> string option
+    val raid_detected_at : t -> string option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   type t
   type verification_choice = { choice_label : string; choice_value : string }
 
@@ -31,7 +48,12 @@ module type Guild = sig
   val name : t -> string
   val icon : t -> string option
   val owner_id : t -> string option
+  val application_id : t -> string option
   val unavailable : t -> bool
+  val large : t -> bool
+  val joined_timestamp : t -> string option
+  val max_stage_video_channel_users : t -> int option
+  val incidents_data : t -> Incidents_data.t option
   val member_count : t -> int option
   val channels : t -> Channel.t list
   val roles : t -> Role.t list
@@ -178,12 +200,52 @@ end
 
 include (
   struct
+    module Incidents_data = struct
+      type t = {
+        invites_disabled_until : string option;
+        dms_disabled_until : string option;
+        dm_spam_detected_at : string option;
+        raid_detected_at : string option;
+      }
+      [@@deriving show, eq]
+
+      let invites_disabled_until (d : t) : string option =
+        d.invites_disabled_until
+
+      let dms_disabled_until (d : t) : string option = d.dms_disabled_until
+      let dm_spam_detected_at (d : t) : string option = d.dm_spam_detected_at
+      let raid_detected_at (d : t) : string option = d.raid_detected_at
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              invites_disabled_until =
+                json |> member "invites_disabled_until" |> to_string_option;
+              dms_disabled_until =
+                json |> member "dms_disabled_until" |> to_string_option;
+              dm_spam_detected_at =
+                json |> member "dm_spam_detected_at" |> to_string_option;
+              raid_detected_at =
+                json |> member "raid_detected_at" |> to_string_option;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
     type t = {
       id : string;
       name : string;
       icon : string option;
       owner_id : string option;
       unavailable : bool;
+      large : bool;
+      application_id : string option;
+      joined_timestamp : string option;
+      max_stage_video_channel_users : int option;
+      incidents_data : Incidents_data.t option;
       member_count : int option;
       channels : Channel.t list;
       roles : Role.t list;
@@ -264,7 +326,12 @@ include (
     let name (g : t) = g.name
     let icon (g : t) = g.icon
     let owner_id (g : t) = g.owner_id
+    let application_id (g : t) = g.application_id
     let unavailable (g : t) = g.unavailable
+    let large (g : t) = g.large
+    let joined_timestamp (g : t) = g.joined_timestamp
+    let max_stage_video_channel_users (g : t) = g.max_stage_video_channel_users
+    let incidents_data (g : t) = g.incidents_data
     let member_count (g : t) = g.member_count
     let channels (g : t) = g.channels
     let roles (g : t) = g.roles
@@ -451,6 +518,11 @@ include (
         icon = None;
         owner_id = None;
         unavailable = false;
+        large = false;
+        application_id = None;
+        joined_timestamp = None;
+        max_stage_video_channel_users = None;
+        incidents_data = None;
         member_count = None;
         channels = [];
         roles = [];
@@ -524,6 +596,18 @@ include (
             icon = json |> member "icon" |> to_string_option;
             owner_id = json |> member "owner_id" |> to_string_option;
             unavailable = b "unavailable" false;
+            large = b "large" false;
+            application_id = json |> member "application_id" |> to_string_option;
+            joined_timestamp = json |> member "joined_at" |> to_string_option;
+            max_stage_video_channel_users =
+              json |> member "max_stage_video_channel_users" |> to_int_option;
+            incidents_data =
+              (match json |> member "incidents_data" with
+              | `Null -> None
+              | value -> (
+                  match Incidents_data.of_yojson value with
+                  | Ok data -> Some data
+                  | Error msg -> raise (Failure msg)));
             member_count = json |> member "member_count" |> to_int_option;
             channels = parse_list json "channels" Channel.of_yojson;
             roles = parse_list json "roles" Role.of_yojson;
@@ -656,6 +740,23 @@ include (
             icon = string_option_field "icon" old.icon;
             owner_id = string_option_field "owner_id" old.owner_id;
             unavailable = bool_field "unavailable" old.unavailable;
+            large = bool_field "large" old.large;
+            application_id =
+              string_option_field "application_id" old.application_id;
+            joined_timestamp =
+              string_option_field "joined_at" old.joined_timestamp;
+            max_stage_video_channel_users =
+              int_option_field "max_stage_video_channel_users"
+                old.max_stage_video_channel_users;
+            incidents_data =
+              (if present "incidents_data" then
+                 match json |> member "incidents_data" with
+                 | `Null -> None
+                 | value -> (
+                     match Incidents_data.of_yojson value with
+                     | Ok data -> Some data
+                     | Error msg -> raise (Failure msg))
+               else old.incidents_data);
             member_count = int_option_field "member_count" old.member_count;
             channels = list_field "channels" Channel.of_yojson old.channels;
             roles = list_field "roles" Role.of_yojson old.roles;
