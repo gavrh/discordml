@@ -31,16 +31,19 @@ jobs:
         include:
           - os: ubuntu-latest
             name: Linux
+            compiler: "5.2"
           - os: macos-latest
             name: macOS
+            compiler: "5.2"
           - os: windows-latest
             name: Windows
+            compiler: "5.3"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: "5.2"
+          ocaml-compiler: ${{ matrix.compiler }}
           windows-environment: msys2
           dune-cache: true
       - run: opam install --deps-only --yes .
