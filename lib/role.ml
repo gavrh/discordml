@@ -1,4 +1,25 @@
 module type Role = sig
+  module Tags : sig
+    type t = {
+      bot_id : string option;
+      integration_id : string option;
+      premium_subscriber : bool;
+      subscription_listing_id : string option;
+      available_for_purchase : bool;
+      guild_connections : bool;
+    }
+
+    val bot_id : t -> string option
+    val integration_id : t -> string option
+    val premium_subscriber : t -> bool
+    val subscription_listing_id : t -> string option
+    val available_for_purchase : t -> bool
+    val guild_connections : t -> bool
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   type t
 
   val id : t -> string
@@ -11,6 +32,8 @@ module type Role = sig
   val mentionable : t -> bool
   val icon : t -> string option
   val unicode_emoji : t -> string option
+  val flags : t -> int
+  val tags : t -> Tags.t option
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val list : Rest.t -> guild_id:string -> t list
 
@@ -89,6 +112,55 @@ end
 
 include (
   struct
+    module Tags = struct
+      type t = {
+        bot_id : string option;
+        integration_id : string option;
+        premium_subscriber : bool;
+        subscription_listing_id : string option;
+        available_for_purchase : bool;
+        guild_connections : bool;
+      }
+      [@@deriving show, eq]
+
+      let bot_id (t : t) : string option = t.bot_id
+      let integration_id (t : t) : string option = t.integration_id
+      let premium_subscriber (t : t) : bool = t.premium_subscriber
+
+      let subscription_listing_id (t : t) : string option =
+        t.subscription_listing_id
+
+      let available_for_purchase (t : t) : bool = t.available_for_purchase
+      let guild_connections (t : t) : bool = t.guild_connections
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              bot_id = json |> member "bot_id" |> to_string_option;
+              integration_id =
+                json |> member "integration_id" |> to_string_option;
+              premium_subscriber =
+                (match json |> member "premium_subscriber" with
+                | `Bool value -> value
+                | _ -> false);
+              subscription_listing_id =
+                json |> member "subscription_listing_id" |> to_string_option;
+              available_for_purchase =
+                (match json |> member "available_for_purchase" with
+                | `Bool value -> value
+                | _ -> false);
+              guild_connections =
+                (match json |> member "guild_connections" with
+                | `Bool value -> value
+                | _ -> false);
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
     type t = {
       id : string;
       name : string;
@@ -100,6 +172,8 @@ include (
       mentionable : bool;
       icon : string option;
       unicode_emoji : string option;
+      flags : int;
+      tags : Tags.t option;
     }
     [@@deriving show, eq]
 
@@ -113,6 +187,8 @@ include (
     let mentionable (r : t) : bool = r.mentionable
     let icon (r : t) : string option = r.icon
     let unicode_emoji (r : t) : string option = r.unicode_emoji
+    let flags (r : t) : int = r.flags
+    let tags (r : t) : Tags.t option = r.tags
 
     let of_yojson (json : Yojson.Safe.t) : (t, string) result =
       let open Yojson.Safe.Util in
@@ -138,10 +214,20 @@ include (
               |> Option.value ~default:false;
             icon = json |> member "icon" |> to_string_option;
             unicode_emoji = json |> member "unicode_emoji" |> to_string_option;
+            flags =
+              json |> member "flags" |> to_int_option |> Option.value ~default:0;
+            tags =
+              (match json |> member "tags" with
+              | `Null -> None
+              | value -> (
+                  match Tags.of_yojson value with
+                  | Ok tags -> Some tags
+                  | Error msg -> raise (Failure msg)));
           }
       with
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
+      | Failure msg -> Error msg
 
     let decode (path : string) (resp : string) : t =
       match of_yojson (Yojson.Safe.from_string resp) with

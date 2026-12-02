@@ -10,6 +10,8 @@ module type Sticker = sig
   val available : t -> bool
   val guild_id : t -> string option
   val sort_value : t -> int option
+  val pack_id : t -> string option
+  val user : t -> User.t option
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val pp : Format.formatter -> t -> unit
   val equal : t -> t -> bool
@@ -54,6 +56,8 @@ include (
       available : bool;
       guild_id : string option;
       sort_value : int option;
+      pack_id : string option;
+      user : User.t option;
     }
     [@@deriving show, eq]
 
@@ -66,6 +70,8 @@ include (
     let available (s : t) : bool = s.available
     let guild_id (s : t) : string option = s.guild_id
     let sort_value (s : t) : int option = s.sort_value
+    let pack_id (s : t) : string option = s.pack_id
+    let user (s : t) : User.t option = s.user
 
     let of_yojson (json : Yojson.Safe.t) : (t, string) result =
       let open Yojson.Safe.Util in
@@ -86,10 +92,19 @@ include (
               |> Option.value ~default:false;
             guild_id = json |> member "guild_id" |> to_string_option;
             sort_value = json |> member "sort_value" |> to_int_option;
+            pack_id = json |> member "pack_id" |> to_string_option;
+            user =
+              (match json |> member "user" with
+              | `Null -> None
+              | value -> (
+                  match User.of_yojson value with
+                  | Ok user -> Some user
+                  | Error msg -> raise (Failure msg)));
           }
       with
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
+      | Failure msg -> Error msg
 
     let decode (path : string) (resp : string) : t =
       match of_yojson (Yojson.Safe.from_string resp) with

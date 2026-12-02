@@ -1,4 +1,33 @@
 module type Message = sig
+  module Call : sig
+    type t = { participants : User.t list; ended_timestamp : string option }
+
+    val participants : t -> User.t list
+    val ended_timestamp : t -> string option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module Reference : sig
+    type t = {
+      message_id : string option;
+      channel_id : string option;
+      guild_id : string option;
+      fail_if_not_exists : bool;
+      type_ : int;
+    }
+
+    val message_id : t -> string option
+    val channel_id : t -> string option
+    val guild_id : t -> string option
+    val fail_if_not_exists : t -> bool
+    val type_ : t -> int
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   type t = {
     id : string;
     channel_id : string;
@@ -6,6 +35,7 @@ module type Message = sig
     author : User.t;
     guild_id : string option;
     type_ : int;
+    system : bool;
     pinned : bool;
     tts : bool;
     timestamp : string option;
@@ -23,6 +53,8 @@ module type Message = sig
     flags : int;
     position : int option;
     referenced_message : t option;
+    reference : Reference.t option;
+    call : Call.t option;
     thread : Channel.t option;
     mention_everyone : bool;
     mention_roles : string list;
@@ -50,6 +82,26 @@ module type Message = sig
 
   and snapshot = { message : t }
 
+  module Mentions : sig
+    type t = {
+      everyone : bool;
+      users : User.t list;
+      roles : string list;
+      channels : mention_channel list;
+    }
+
+    val everyone : t -> bool
+    val users : t -> User.t list
+    val roles : t -> string list
+    val channels : t -> mention_channel list
+    val user : t -> string -> User.t option
+    val role : t -> string -> bool
+    val channel : t -> string -> mention_channel option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+  end
+
+  val mentions_data : t -> Mentions.t
   val id : t -> string
   val channel_id : t -> string
   val channel : t -> Channel.t
@@ -57,6 +109,7 @@ module type Message = sig
   val author : t -> User.t
   val guild_id : t -> string option
   val type_ : t -> int
+  val system : t -> bool
   val pinned : t -> bool
   val tts : t -> bool
   val timestamp : t -> string option
@@ -74,6 +127,8 @@ module type Message = sig
   val flags : t -> int
   val position : t -> int option
   val referenced_message : t -> t option
+  val reference : t -> Reference.t option
+  val call : t -> Call.t option
   val thread : t -> Channel.t option
   val mention_everyone : t -> bool
   val mention_roles : t -> string list
@@ -179,6 +234,75 @@ end
 
 include (
   struct
+    module Call = struct
+      type t = { participants : User.t list; ended_timestamp : string option }
+      [@@deriving show, eq]
+
+      let participants (c : t) : User.t list = c.participants
+      let ended_timestamp (c : t) : string option = c.ended_timestamp
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let participants =
+            match json |> member "participants" with
+            | `List values ->
+                List.filter_map
+                  (fun value ->
+                    match User.of_yojson value with
+                    | Ok user -> Some user
+                    | Error _ -> None)
+                  values
+            | _ -> []
+          in
+          Ok
+            {
+              participants;
+              ended_timestamp =
+                json |> member "ended_timestamp" |> to_string_option;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
+    module Reference = struct
+      type t = {
+        message_id : string option;
+        channel_id : string option;
+        guild_id : string option;
+        fail_if_not_exists : bool;
+        type_ : int;
+      }
+      [@@deriving show, eq]
+
+      let message_id (r : t) : string option = r.message_id
+      let channel_id (r : t) : string option = r.channel_id
+      let guild_id (r : t) : string option = r.guild_id
+      let fail_if_not_exists (r : t) : bool = r.fail_if_not_exists
+      let type_ (r : t) : int = r.type_
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              message_id = json |> member "message_id" |> to_string_option;
+              channel_id = json |> member "channel_id" |> to_string_option;
+              guild_id = json |> member "guild_id" |> to_string_option;
+              fail_if_not_exists =
+                json
+                |> member "fail_if_not_exists"
+                |> to_bool_option |> Option.value ~default:true;
+              type_ =
+                json |> member "type" |> to_int_option
+                |> Option.value ~default:0;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
     type t = {
       id : string;
       channel_id : string;
@@ -186,6 +310,7 @@ include (
       author : User.t;
       guild_id : string option;
       type_ : int;
+      system : bool;
       pinned : bool;
       tts : bool;
       timestamp : string option;
@@ -203,6 +328,8 @@ include (
       flags : int;
       position : int option;
       referenced_message : t option;
+      reference : Reference.t option;
+      call : Call.t option;
       thread : Channel.t option;
       mention_everyone : bool;
       mention_roles : string list;
@@ -230,6 +357,45 @@ include (
 
     and snapshot = { message : t } [@@deriving show]
 
+    module Mentions = struct
+      type t = {
+        everyone : bool;
+        users : User.t list;
+        roles : string list;
+        channels : mention_channel list;
+      }
+
+      let pp (fmt : Format.formatter) (m : t) : unit =
+        Format.fprintf fmt
+          "{ everyone = %b; users = %d; roles = %d; channels = %d }" m.everyone
+          (List.length m.users) (List.length m.roles) (List.length m.channels)
+
+      let equal (a : t) (b : t) : bool =
+        a.everyone = b.everyone
+        && List.equal User.equal a.users b.users
+        && a.roles = b.roles
+        && List.equal
+             (fun (a : mention_channel) (b : mention_channel) ->
+               a.id = b.id && a.guild_id = b.guild_id && a.type_ = b.type_
+               && a.name = b.name)
+             a.channels b.channels
+
+      let everyone (m : t) : bool = m.everyone
+      let users (m : t) : User.t list = m.users
+      let roles (m : t) : string list = m.roles
+      let channels (m : t) : mention_channel list = m.channels
+
+      let user (m : t) (id : string) : User.t option =
+        List.find_opt (fun user -> User.id user = id) m.users
+
+      let role (m : t) (id : string) : bool = List.mem id m.roles
+
+      let channel (m : t) (id : string) : mention_channel option =
+        List.find_opt
+          (fun (channel : mention_channel) -> channel.id = id)
+          m.channels
+    end
+
     let id (m : t) : string = m.id
     let channel_id (m : t) : string = m.channel_id
     let channel (m : t) : Channel.t = Channel.create m.channel_id
@@ -237,6 +403,7 @@ include (
     let author (m : t) : User.t = m.author
     let guild_id (m : t) : string option = m.guild_id
     let type_ (m : t) : int = m.type_
+    let system (m : t) : bool = m.system
     let pinned (m : t) : bool = m.pinned
     let tts (m : t) : bool = m.tts
     let timestamp (m : t) : string option = m.timestamp
@@ -254,10 +421,21 @@ include (
     let flags (m : t) : int = m.flags
     let position (m : t) : int option = m.position
     let referenced_message (m : t) : t option = m.referenced_message
+    let reference (m : t) : Reference.t option = m.reference
+    let call (m : t) : Call.t option = m.call
     let thread (m : t) : Channel.t option = m.thread
     let mention_everyone (m : t) : bool = m.mention_everyone
     let mention_roles (m : t) : string list = m.mention_roles
     let mention_channels (m : t) : mention_channel list = m.mention_channels
+
+    let mentions_data (m : t) : Mentions.t =
+      {
+        Mentions.everyone = m.mention_everyone;
+        users = m.mentions;
+        roles = m.mention_roles;
+        channels = m.mention_channels;
+      }
+
     let interaction (m : t) : interaction_metadata option = m.interaction
     let poll (m : t) : Poll.t option = m.poll
     let message_snapshots (m : t) : snapshot list = m.message_snapshots
@@ -563,6 +741,10 @@ include (
             (json |> member "referenced_message")
             (of_yojson_impl ~partial)
         in
+        let reference =
+          parse_opt (json |> member "message_reference") Reference.of_yojson
+        in
+        let call = parse_opt (json |> member "call") Call.of_yojson in
         let thread = parse_opt (json |> member "thread") Channel.of_yojson in
         let mention_channels =
           match json |> member "mention_channels" with
@@ -636,6 +818,9 @@ include (
             guild_id = json |> member "guild_id" |> to_string_option;
             type_ =
               json |> member "type" |> to_int_option |> Option.value ~default:0;
+            system =
+              json |> member "system" |> to_bool_option
+              |> Option.value ~default:false;
             pinned =
               json |> member "pinned" |> to_bool_option
               |> Option.value ~default:false;
@@ -659,6 +844,8 @@ include (
               json |> member "flags" |> to_int_option |> Option.value ~default:0;
             position = json |> member "position" |> to_int_option;
             referenced_message;
+            reference;
+            call;
             thread;
             mention_everyone =
               json |> member "mention_everyone" |> to_bool_option

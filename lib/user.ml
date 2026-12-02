@@ -1,4 +1,14 @@
 module type User = sig
+  module Avatar_decoration_data : sig
+    type t = { asset : string; sku_id : string option }
+
+    val asset : t -> string
+    val sku_id : t -> string option
+    val pp : Format.formatter -> t -> unit
+    val equal : t -> t -> bool
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   type t
 
   module Guild : sig
@@ -87,6 +97,12 @@ module type User = sig
   val discriminator : t -> string option
   val avatar : t -> string option
   val bot : t -> bool
+  val system : t -> bool
+  val flags : t -> int
+  val banner : t -> string option
+  val accent_color : t -> int option
+  val avatar_decoration : t -> string option
+  val avatar_decoration_data : t -> Avatar_decoration_data.t option
   val of_yojson : Yojson.Safe.t -> (t, string) result
   val fetch : Rest.t -> string -> t
   val fetch_self : Rest.t -> t
@@ -118,6 +134,25 @@ end
 
 include (
   struct
+    module Avatar_decoration_data = struct
+      type t = { asset : string; sku_id : string option } [@@deriving show, eq]
+
+      let asset (d : t) : string = d.asset
+      let sku_id (d : t) : string option = d.sku_id
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          Ok
+            {
+              asset = json |> member "asset" |> to_string;
+              sku_id = json |> member "sku_id" |> to_string_option;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+    end
+
     type t = {
       id : string;
       username : string;
@@ -125,6 +160,12 @@ include (
       discriminator : string option;
       avatar : string option;
       bot : bool;
+      system : bool;
+      flags : int;
+      banner : string option;
+      accent_color : int option;
+      avatar_decoration : string option;
+      avatar_decoration_data : Avatar_decoration_data.t option;
     }
     [@@deriving show, eq]
 
@@ -134,6 +175,14 @@ include (
     let discriminator (u : t) : string option = u.discriminator
     let avatar (u : t) : string option = u.avatar
     let bot (u : t) : bool = u.bot
+    let system (u : t) : bool = u.system
+    let flags (u : t) : int = u.flags
+    let banner (u : t) : string option = u.banner
+    let accent_color (u : t) : int option = u.accent_color
+    let avatar_decoration (u : t) : string option = u.avatar_decoration
+
+    let avatar_decoration_data (u : t) : Avatar_decoration_data.t option =
+      u.avatar_decoration_data
 
     let string_list (json : Yojson.Safe.t) : string list =
       match json with
@@ -305,10 +354,33 @@ include (
             bot =
               json |> member "bot" |> to_bool_option
               |> Option.value ~default:false;
+            system =
+              json |> member "system" |> to_bool_option
+              |> Option.value ~default:false;
+            flags =
+              json |> member "flags" |> to_int_option |> Option.value ~default:0;
+            banner = json |> member "banner" |> to_string_option;
+            accent_color = json |> member "accent_color" |> to_int_option;
+            avatar_decoration =
+              (match json |> member "avatar_decoration" with
+              | `String value -> Some value
+              | _ -> (
+                  match json |> member "avatar_decoration_data" with
+                  | `Assoc _ as data ->
+                      data |> member "asset" |> to_string_option
+                  | _ -> None));
+            avatar_decoration_data =
+              (match json |> member "avatar_decoration_data" with
+              | `Null -> None
+              | value -> (
+                  match Avatar_decoration_data.of_yojson value with
+                  | Ok data -> Some data
+                  | Error msg -> raise (Failure msg)));
           }
       with
       | Type_error (msg, _) -> Error msg
       | Undefined (msg, _) -> Error msg
+      | Failure msg -> Error msg
 
     let decode (path : string) (resp : string) : t =
       match of_yojson (Yojson.Safe.from_string resp) with

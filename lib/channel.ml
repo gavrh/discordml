@@ -87,6 +87,7 @@ module type Channel = sig
     | Voice of voice
     | Group of group
     | Category of category
+    | Directory of directory
     | News of news
     | Thread of thread
     | Stage of stage
@@ -140,6 +141,7 @@ module type Channel = sig
   }
 
   and category = { common : common }
+  and directory = { common : common }
 
   and news = {
     common : common;
@@ -514,6 +516,7 @@ include (
       | Voice of voice
       | Group of group
       | Category of category
+      | Directory of directory
       | News of news
       | Thread of thread
       | Stage of stage
@@ -567,6 +570,7 @@ include (
     }
 
     and category = { common : common }
+    and directory = { common : common }
 
     and news = {
       common : common;
@@ -640,6 +644,7 @@ include (
       | Voice c -> c.common
       | Group c -> c.common
       | Category c -> c.common
+      | Directory c -> c.common
       | News c -> c.common
       | Thread c -> c.common
       | Stage c -> c.common
@@ -690,7 +695,8 @@ include (
       | Thread c -> Thread { c with last_message_id = Some last_message_id }
       | Forum c -> Forum { c with last_message_id = Some last_message_id }
       | Media c -> Media { c with last_message_id = Some last_message_id }
-      | Voice _ | Category _ | Stage _ | Unknown _ | Partial _ -> c
+      | Voice _ | Category _ | Directory _ | Stage _ | Unknown _ | Partial _ ->
+          c
 
     let parse_overwrites (json : Yojson.Safe.t) : Overwrite.t list =
       match Yojson.Safe.Util.member "permission_overwrites" json with
@@ -812,6 +818,7 @@ include (
                    recipients = parse_users json;
                  })
         | 4 -> Ok (Category { common = c })
+        | 14 -> Ok (Directory { common = c })
         | 5 ->
             Ok
               (News

@@ -2,6 +2,7 @@
  (name discord)
  (public_name discord)
  (modules
+  activity_instance
   application
   application_command
   application_emoji
@@ -16,7 +17,9 @@
   embed
   emoji
   entitlement
+  enums
   event_payload
+  flags
   guild
   guild_ban
   guild_onboarding
@@ -32,6 +35,7 @@
   message_activity
   message_update
   oauth2
+  oauth2_guild
   p_crypto
   p_dave
   p_http
@@ -52,12 +56,14 @@
   soundboard_sound
   stage_instance
   sticker
+  sticker_pack
   subscription
   team
   thread_member
   typing
   user
   voice
+  voice_region
   voice_state
   webhook
   welcome_screen
