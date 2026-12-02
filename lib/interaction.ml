@@ -101,6 +101,40 @@ module type Interaction = sig
     val of_yojson : Yojson.Safe.t -> (t, string) result
   end
 
+  module Callback_resource : sig
+    type t = {
+      type_ : int;
+      message : Message.t option;
+      choices : Application_command.Choice.t list;
+    }
+
+    val type_ : t -> int
+    val message : t -> Message.t option
+    val choices : t -> Application_command.Choice.t list
+    val pp : Format.formatter -> t -> unit
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
+  module Callback_response : sig
+    type response_interaction = {
+      id : string;
+      type_ : int;
+      response_message_id : string option;
+      response_message_loading : bool;
+      response_message_ephemeral : bool;
+    }
+
+    type t = {
+      interaction : response_interaction;
+      resource : Callback_resource.t option;
+    }
+
+    val interaction : t -> response_interaction
+    val resource : t -> Callback_resource.t option
+    val pp : Format.formatter -> t -> unit
+    val of_yojson : Yojson.Safe.t -> (t, string) result
+  end
+
   type data =
     | Command_data of Command_data.t
     | Component_data of Component_data.t
@@ -604,6 +638,125 @@ include (
                 |> Option.value ~default:0;
               options;
             }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+    end
+
+    module Callback_resource = struct
+      type t = {
+        type_ : int;
+        message : Message.t option;
+        choices : Application_command.Choice.t list;
+      }
+      [@@deriving show]
+
+      let type_ (t : t) : int = t.type_
+      let message (t : t) : Message.t option = t.message
+      let choices (t : t) : Application_command.Choice.t list = t.choices
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let data =
+            match json |> member "data" with
+            | `Assoc _ as data -> data
+            | _ -> `Assoc []
+          in
+          let message =
+            match data |> member "message" with
+            | `Null -> (
+                match data |> member "id" with
+                | `String _ -> (
+                    match Message.of_yojson data with
+                    | Ok message -> Some message
+                    | Error msg -> raise (Failure msg))
+                | _ -> None)
+            | value -> (
+                match Message.of_yojson value with
+                | Ok message -> Some message
+                | Error msg -> raise (Failure msg))
+          in
+          let choices =
+            match data |> member "choices" with
+            | `List values ->
+                List.filter_map
+                  (fun value ->
+                    match Application_command.Choice.of_yojson value with
+                    | Ok choice -> Some choice
+                    | Error _ -> None)
+                  values
+            | _ -> []
+          in
+          Ok
+            {
+              type_ =
+                json |> member "type" |> to_int_option
+                |> Option.value ~default:0;
+              message;
+              choices;
+            }
+        with
+        | Type_error (msg, _) -> Error msg
+        | Undefined (msg, _) -> Error msg
+        | Failure msg -> Error msg
+    end
+
+    module Callback_response = struct
+      type response_interaction = {
+        id : string;
+        type_ : int;
+        response_message_id : string option;
+        response_message_loading : bool;
+        response_message_ephemeral : bool;
+      }
+      [@@deriving show]
+
+      type t = {
+        interaction : response_interaction;
+        resource : Callback_resource.t option;
+      }
+      [@@deriving show]
+
+      let interaction (t : t) : response_interaction = t.interaction
+      let resource (t : t) : Callback_resource.t option = t.resource
+
+      let of_yojson (json : Yojson.Safe.t) : (t, string) result =
+        let open Yojson.Safe.Util in
+        try
+          let interaction_json = json |> member "interaction" in
+          let interaction =
+            {
+              id = interaction_json |> member "id" |> to_string;
+              type_ =
+                interaction_json |> member "type" |> to_int_option
+                |> Option.value ~default:0;
+              response_message_id =
+                interaction_json
+                |> member "response_message_id"
+                |> to_string_option;
+              response_message_loading =
+                interaction_json
+                |> member "response_message_loading"
+                |> to_bool_option
+                |> Option.value ~default:false;
+              response_message_ephemeral =
+                interaction_json
+                |> member "response_message_ephemeral"
+                |> to_bool_option
+                |> Option.value ~default:false;
+            }
+          in
+          let resource =
+            match json |> member "resource" with
+            | `Null -> None
+            | value -> (
+                match Callback_resource.of_yojson value with
+                | Ok resource -> Some resource
+                | Error msg -> raise (Failure msg))
+          in
+          Ok { interaction; resource }
         with
         | Type_error (msg, _) -> Error msg
         | Undefined (msg, _) -> Error msg
