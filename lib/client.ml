@@ -4247,7 +4247,7 @@ include (
             c.sw <- Some sw;
             c.env <- Some env;
 
-            let rest = Rest.create ~sw ~net ~clock ~token in
+            let rest = Rest.create ~sw ~net ~clock ~token () in
             c.rest <- Some rest;
             let info = Rest.gateway_bot rest in
             let num_shards =
