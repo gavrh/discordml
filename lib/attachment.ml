@@ -13,6 +13,33 @@ module type Attachment = sig
       string ->
       t
 
+    val of_path :
+      ?content_type:string ->
+      ?description:string ->
+      ?spoiler:bool ->
+      ?flags:int ->
+      name:string ->
+      string ->
+      t
+
+    val of_buffer :
+      ?content_type:string ->
+      ?description:string ->
+      ?spoiler:bool ->
+      ?flags:int ->
+      name:string ->
+      Buffer.t ->
+      t
+
+    val of_cstruct :
+      ?content_type:string ->
+      ?description:string ->
+      ?spoiler:bool ->
+      ?flags:int ->
+      name:string ->
+      Cstruct.t ->
+      t
+
     val name : t -> string
     val content : t -> string
     val content_type : t -> string option
@@ -62,6 +89,26 @@ include (
       let create ?content_type ?description ?(spoiler = false) ?flags ~name
           (content : string) : t =
         { name; content; content_type; description; spoiler; flags }
+
+      let of_path ?content_type ?description ?spoiler ?flags ~name
+          (path : string) : t =
+        let content =
+          try In_channel.with_open_bin path In_channel.input_all
+          with Sys_error message ->
+            failwith
+              (Printf.sprintf "attachment: failed to read %s: %s" path message)
+        in
+        create ?content_type ?description ?spoiler ?flags ~name content
+
+      let of_buffer ?content_type ?description ?spoiler ?flags ~name
+          (buffer : Buffer.t) : t =
+        create ?content_type ?description ?spoiler ?flags ~name
+          (Buffer.contents buffer)
+
+      let of_cstruct ?content_type ?description ?spoiler ?flags ~name
+          (cstruct : Cstruct.t) : t =
+        create ?content_type ?description ?spoiler ?flags ~name
+          (Cstruct.to_string cstruct)
 
       let name (upload : t) : string = upload.name
       let content (upload : t) : string = upload.content
