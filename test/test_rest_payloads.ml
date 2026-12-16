@@ -125,6 +125,157 @@ let test_upload_payload () =
     (encoded |> member "flags" |> to_int_option)
     (Some 12)
 
+let contains text part =
+  let text_length = String.length text in
+  let part_length = String.length part in
+  let rec loop index =
+    if index + part_length > text_length then false
+    else if String.sub text index part_length = part then true
+    else loop (index + 1)
+  in
+  loop 0
+
+let write_file path content =
+  let channel = open_out_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_out channel)
+    (fun () -> output_string channel content)
+
+let test_upload_sources () =
+  let path = Filename.temp_file "discordml-attachment" ".bin" in
+  let path_bytes = "path\000bytes\nline" in
+  Fun.protect
+    ~finally:(fun () -> if Sys.file_exists path then Sys.remove path)
+    (fun () ->
+      write_file path path_bytes;
+      let upload =
+        Attachment.Upload.of_path ~content_type:"application/octet-stream"
+          ~description:"path upload" ~spoiler:true ~flags:4 ~name:"file.bin"
+          path
+      in
+      check_string "path upload content"
+        (Attachment.Upload.content upload)
+        path_bytes;
+      check_string "path upload name" (Attachment.Upload.name upload) "file.bin";
+      check_string_opt "path upload content type"
+        (Attachment.Upload.content_type upload)
+        (Some "application/octet-stream");
+      check_string_opt "path upload description"
+        (Attachment.Upload.description upload)
+        (Some "path upload");
+      check_bool "path upload spoiler" (Attachment.Upload.spoiler upload) true;
+      check_int_opt "path upload flags"
+        (Attachment.Upload.flags upload)
+        (Some 4));
+  let missing_path = Filename.temp_file "discordml-missing" ".bin" in
+  Sys.remove missing_path;
+  let missing_message =
+    try
+      ignore (Attachment.Upload.of_path ~name:"missing.bin" missing_path);
+      None
+    with
+    | Failure message -> Some message
+    | _ -> None
+  in
+  (match missing_message with
+  | Some message ->
+      check "missing path error names path" (contains message missing_path)
+  | None -> check "missing path raises Failure" false);
+  let buffer = Buffer.create 16 in
+  Buffer.add_string buffer "before";
+  let buffer_upload =
+    Attachment.Upload.of_buffer ~content_type:"text/plain"
+      ~description:"buffer upload" ~spoiler:false ~flags:2 ~name:"buffer.txt"
+      buffer
+  in
+  Buffer.clear buffer;
+  Buffer.add_string buffer "after";
+  check_string "buffer upload snapshot"
+    (Attachment.Upload.content buffer_upload)
+    "before";
+  check_string "buffer upload name"
+    (Attachment.Upload.name buffer_upload)
+    "buffer.txt";
+  check_string_opt "buffer upload content type"
+    (Attachment.Upload.content_type buffer_upload)
+    (Some "text/plain");
+  check_string_opt "buffer upload description"
+    (Attachment.Upload.description buffer_upload)
+    (Some "buffer upload");
+  check_bool "buffer upload spoiler"
+    (Attachment.Upload.spoiler buffer_upload)
+    false;
+  check_int_opt "buffer upload flags"
+    (Attachment.Upload.flags buffer_upload)
+    (Some 2);
+  let cstruct_bytes = "cstruct\000bytes" in
+  let cstruct_upload =
+    Attachment.Upload.of_cstruct ~content_type:"application/octet-stream"
+      ~description:"cstruct upload" ~spoiler:true ~flags:8 ~name:"data.bin"
+      (Cstruct.of_string cstruct_bytes)
+  in
+  check_string "cstruct upload content"
+    (Attachment.Upload.content cstruct_upload)
+    cstruct_bytes;
+  check_string "cstruct upload name"
+    (Attachment.Upload.name cstruct_upload)
+    "data.bin";
+  check_string_opt "cstruct upload content type"
+    (Attachment.Upload.content_type cstruct_upload)
+    (Some "application/octet-stream");
+  check_string_opt "cstruct upload description"
+    (Attachment.Upload.description cstruct_upload)
+    (Some "cstruct upload");
+  check_bool "cstruct upload spoiler"
+    (Attachment.Upload.spoiler cstruct_upload)
+    true;
+  check_int_opt "cstruct upload flags"
+    (Attachment.Upload.flags cstruct_upload)
+    (Some 8)
+
+let test_upload_multipart_inputs () =
+  let buffer = Buffer.create 16 in
+  Buffer.add_string buffer "buffer content";
+  let uploads =
+    [
+      Attachment.Upload.create ~content_type:"text/plain" ~description:"first"
+        ~spoiler:false ~flags:1 ~name:"a.txt" "alpha";
+      Attachment.Upload.of_buffer ~content_type:"text/plain"
+        ~description:"second" ~spoiler:true ~flags:2 ~name:"b.txt" buffer;
+      Attachment.Upload.of_cstruct ~content_type:"application/octet-stream"
+        ~description:"third" ~spoiler:false ~flags:4 ~name:"c.bin"
+        (Cstruct.of_string "gamma");
+    ]
+  in
+  let expected_names = [ "a.txt"; "b.txt"; "c.bin" ] in
+  let expected_contents = [ "alpha"; "buffer content"; "gamma" ] in
+  let expected_descriptions = [ "first"; "second"; "third" ] in
+  let expected_flags = [ 1; 10; 4 ] in
+  check_int "multipart upload count" (List.length uploads) 3;
+  List.iteri
+    (fun i upload ->
+      let open Yojson.Safe.Util in
+      check_string "multipart upload name"
+        (Attachment.Upload.name upload)
+        (List.nth expected_names i);
+      check_string "multipart upload content"
+        (Attachment.Upload.content upload)
+        (List.nth expected_contents i);
+      let encoded = Attachment.Upload.to_yojson ~id:(string_of_int i) upload in
+      check_string "multipart payload id"
+        (encoded |> member "id" |> to_string)
+        (string_of_int i);
+      check_string "multipart payload filename"
+        (encoded |> member "filename" |> to_string)
+        (List.nth expected_names i);
+      check_string "multipart payload description"
+        (encoded |> member "description" |> to_string)
+        (List.nth expected_descriptions i);
+      check_int "multipart payload flags"
+        (encoded |> member "flags" |> to_int)
+        (List.nth expected_flags i))
+    uploads
+
 let test_component_payload () =
   let message = load "message.json" |> Message.of_yojson |> ok "component" in
   let component = List.hd (Message.components message) in
@@ -434,6 +585,8 @@ let () =
   test_widget_image_url ();
   test_token_decoding ();
   test_upload_payload ();
+  test_upload_sources ();
+  test_upload_multipart_inputs ();
   test_component_payload ();
   test_guild_edit_payload ();
   test_channel_payloads ();
