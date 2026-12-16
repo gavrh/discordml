@@ -13,6 +13,7 @@
   test_collection
   test_partials
   test_structures_flags
+  test_builders
   test_live)
  (libraries discord discord_private yojson uri eio eio_main)
  (deps
