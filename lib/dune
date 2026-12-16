@@ -14,7 +14,9 @@
   client
   collection
   component
+  component_builder
   embed
+  embed_builder
   emoji
   entitlement
   enums
