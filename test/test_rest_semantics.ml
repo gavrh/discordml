@@ -79,7 +79,7 @@ let with_rest (f : Rest.t -> unit) : unit =
   Eio.Switch.run @@ fun sw ->
   let rest =
     Rest.create ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
-      ~token:"test-token"
+      ~token:"test-token" ()
   in
   f rest
 

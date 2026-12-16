@@ -9,12 +9,13 @@
   test_client_application
   test_rest_payloads
   test_rest_semantics
+  test_rest_config
   test_voice
   test_collection
   test_partials
   test_structures_flags
   test_live)
- (libraries discord discord_private yojson uri eio eio_main)
+ (libraries discord discord_private yojson uri eio eio.mock eio_main unix)
  (deps
   (glob_files fixtures/*.json)))
 
