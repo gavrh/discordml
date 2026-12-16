@@ -51,14 +51,22 @@ module type Rest = sig
   }
 
   val create :
+    ?timeout:float ->
+    ?pooling:bool ->
+    ?max_connections:int ->
+    ?idle_timeout:float ->
     sw:Eio.Switch.t ->
     net:'a Eio.Net.t ->
     clock:'b Eio.Time.clock ->
     token:string ->
+    unit ->
     t
 
   val set_timeout : t -> float -> unit
   val timeout : t -> float
+  val pooling : t -> bool
+  val max_connections : t -> int
+  val idle_timeout : t -> float
   val set_observer : t -> (observation -> unit) option -> unit
 
   val request :
@@ -166,10 +174,14 @@ include (
       mutable observer : (observation -> unit) option;
     }
 
-    let create ~(sw : Eio.Switch.t) ~(net : 'a Eio.Net.t)
-        ~(clock : 'b Eio.Time.clock) ~(token : string) : t =
-      let timeout = P_http.request_timeout in
-      let http = P_http.create ~timeout ~sw ~net ~clock ~token () in
+    let create ?timeout ?pooling ?max_connections ?idle_timeout
+        ~(sw : Eio.Switch.t) ~(net : 'a Eio.Net.t) ~(clock : 'b Eio.Time.clock)
+        ~(token : string) () : t =
+      let http =
+        P_http.create ?timeout ?pooling ?max_connections ?idle_timeout ~sw ~net
+          ~clock ~token ()
+      in
+      let timeout = http.default_timeout in
       let rate_limit =
         P_rate_limit.create
           ~sleep:(fun d -> Eio.Time.sleep clock d)
@@ -179,6 +191,9 @@ include (
 
     let set_timeout (t : t) (timeout : float) : unit = t.timeout <- timeout
     let timeout (t : t) : float = t.timeout
+    let pooling (t : t) : bool = t.http.pooling
+    let max_connections (t : t) : int = t.http.max_connections
+    let idle_timeout (t : t) : float = t.http.idle_timeout
 
     let set_observer (t : t) (observer : (observation -> unit) option) : unit =
       t.observer <- observer

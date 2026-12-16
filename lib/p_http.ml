@@ -22,11 +22,13 @@ type t = {
   mutex : Eio.Mutex.t;
   idle : (string, idle_connection list) Hashtbl.t;
   pooling : bool;
+  max_connections : int;
+  idle_timeout : float;
 }
 
 let request_timeout : float = 30.
-let idle_timeout : float = 30.
-let max_idle_per_host : int = 2
+let default_idle_timeout : float = 30.
+let default_max_connections : int = 2
 let max_response_body : int = 10_000_000
 let endpoint : string = "https://discord.com/api/v10"
 
@@ -85,9 +87,37 @@ let pooling_enabled_from_env () =
   | Some ("0" | "false" | "no" | "off") -> false
   | _ -> true
 
-let create ?(timeout = request_timeout) ?(pooling = pooling_enabled_from_env ())
-    ~(sw : Eio.Switch.t) ~(net : 'a Eio.Net.t) ~(clock : 'b Eio.Time.clock)
-    ~(token : string) () : t =
+let positive_float_from_env name default =
+  match Sys.getenv_opt name with
+  | Some value -> (
+      match float_of_string_opt (String.trim value) with
+      | Some parsed when parsed > 0. -> parsed
+      | _ -> default)
+  | None -> default
+
+let positive_int_from_env name default =
+  match Sys.getenv_opt name with
+  | Some value -> (
+      match int_of_string_opt (String.trim value) with
+      | Some parsed when parsed > 0 -> parsed
+      | _ -> default)
+  | None -> default
+
+let timeout_from_env () =
+  positive_float_from_env "DISCORDML_REST_TIMEOUT" request_timeout
+
+let max_connections_from_env () =
+  positive_int_from_env "DISCORDML_REST_MAX_CONNECTIONS" default_max_connections
+
+let idle_timeout_from_env () =
+  positive_float_from_env "DISCORDML_REST_IDLE_TIMEOUT" default_idle_timeout
+
+let create ?(timeout = timeout_from_env ())
+    ?(pooling = pooling_enabled_from_env ())
+    ?(max_connections = max_connections_from_env ())
+    ?(idle_timeout = idle_timeout_from_env ()) ~(sw : Eio.Switch.t)
+    ~(net : 'a Eio.Net.t) ~(clock : 'b Eio.Time.clock) ~(token : string) () : t
+    =
   Mirage_crypto_rng_unix.use_default ();
   let https = https () in
   let connect ~sw ~on_connection uri =
@@ -106,6 +136,8 @@ let create ?(timeout = request_timeout) ?(pooling = pooling_enabled_from_env ())
     mutex = Eio.Mutex.create ();
     idle = Hashtbl.create 0;
     pooling;
+    max_connections;
+    idle_timeout;
   }
 
 let now (t : t) : float = t.now ()
@@ -200,7 +232,7 @@ let take_idle (t : t) (host : string) : idle_connection option =
           | Some (entry :: rest) ->
               if rest = [] then Hashtbl.remove t.idle host
               else Hashtbl.replace t.idle host rest;
-              if now -. entry.since > idle_timeout then begin
+              if now -. entry.since > t.idle_timeout then begin
                 stale := entry.conn :: !stale;
                 loop ()
               end
@@ -232,7 +264,7 @@ let release (t : t) (host : string) (entry : idle_connection) : unit =
     t.pooling
     && Eio.Mutex.use_rw ~protect:true t.mutex (fun () ->
         let idle = Option.value (Hashtbl.find_opt t.idle host) ~default:[] in
-        if List.length idle >= max_idle_per_host then false
+        if List.length idle >= t.max_connections then false
         else begin
           Hashtbl.replace t.idle host ({ entry with since = t.now () } :: idle);
           true

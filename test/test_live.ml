@@ -7,7 +7,7 @@ let test_gateway_bot token =
   Eio.Switch.run @@ fun sw ->
   let net = Eio.Stdenv.net env in
   let clock = Eio.Stdenv.clock env in
-  let rest = Discord.Rest.create ~sw ~net ~clock ~token in
+  let rest = Discord.Rest.create ~sw ~net ~clock ~token () in
   let info = Discord.Rest.gateway_bot rest in
   check_that (info.Discord.Rest.url <> "");
   check_that (info.Discord.Rest.shards > 0);
