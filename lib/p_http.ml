@@ -129,6 +129,14 @@ let normalize_endpoint (raw : string) : string =
   (match Uri.host uri with
   | Some host when host <> "" -> ()
   | _ -> invalid_arg ("rest: endpoint must include a host: " ^ endpoint));
+  (match (Uri.query uri, Uri.fragment uri) with
+  | [], None
+    when (not (String.contains endpoint '?'))
+         && not (String.contains endpoint '#') ->
+      ()
+  | _ ->
+      invalid_arg
+        ("rest: endpoint must not include a query or fragment: " ^ endpoint));
   let rec strip_trailing_slash value =
     let length = String.length value in
     if length > 0 && value.[length - 1] = '/' then
