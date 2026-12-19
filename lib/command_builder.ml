@@ -171,16 +171,34 @@ include (
   struct
     let ( let* ) = Result.bind
 
+    let character_length (value : string) : int =
+      let length = String.length value in
+      let rec count index total =
+        if index >= length then total
+        else
+          let byte = Char.code value.[index] in
+          let width =
+            if byte land 0x80 = 0 then 1
+            else if byte land 0xE0 = 0xC0 then 2
+            else if byte land 0xF0 = 0xE0 then 3
+            else if byte land 0xF8 = 0xF0 then 4
+            else 1
+          in
+          count (index + width) (total + 1)
+      in
+      count 0 0
+
     let check_required_length (field : string) (limit : int) (value : string) :
         (unit, string) result =
-      if String.length value = 0 then Error (field ^ " must not be empty")
-      else if String.length value > limit then
+      let length = character_length value in
+      if length = 0 then Error (field ^ " must not be empty")
+      else if length > limit then
         Error (Printf.sprintf "%s must be at most %d characters" field limit)
       else Ok ()
 
     let check_max_length (field : string) (limit : int) (value : string) :
         (unit, string) result =
-      if String.length value > limit then
+      if character_length value > limit then
         Error (Printf.sprintf "%s must be at most %d characters" field limit)
       else Ok ()
 
@@ -549,7 +567,8 @@ include (
         | Application_command.Chat_input ->
             check_required_length "command description" 100 command.description
         | Application_command.User | Application_command.Message ->
-            check_max_length "command description" 100 command.description
+            if command.description = "" then Ok ()
+            else Error "context menu commands must have an empty description"
         | Application_command.Unknown value ->
             Error (Printf.sprintf "unsupported command type %d" value)
       in

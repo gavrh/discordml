@@ -366,6 +366,8 @@ let decode_built_command encoded =
 let with_response_fields (command : Application_command.t) =
   { command with id = "1"; application_id = "2"; version = "1" }
 
+let multibyte_string count = String.concat "" (List.init count (fun _ -> "é"))
+
 let test_command_builder_slash () =
   let choice_a =
     Command_builder.Choice.string ~name:"A" ~value:"a" () |> ok "choice a"
@@ -792,6 +794,44 @@ let test_command_builder_validation () =
   |> ignore;
   is_error "builder empty context name"
     (Command_builder.user_command ~name:"" () |> Command_builder.build)
+  |> ignore;
+  is_error "builder context description"
+    (Command_builder.user_command ~name:"U" ()
+    |> Command_builder.description "User command"
+    |> Command_builder.build)
+  |> ignore;
+  is_error "builder message context description"
+    (Command_builder.message_command ~name:"M" ()
+    |> Command_builder.description "Message command"
+    |> Command_builder.build)
+  |> ignore;
+  let unicode_description = multibyte_string 100 in
+  let unicode_command =
+    Command_builder.slash_command ~name:"unicode"
+      ~description:unicode_description ()
+    |> Command_builder.build |> ok "unicode description"
+  in
+  check_string "builder unicode description"
+    (Application_command.description unicode_command)
+    unicode_description;
+  is_error "builder too long unicode description"
+    (Command_builder.slash_command ~name:"unicode"
+       ~description:(multibyte_string 101) ()
+    |> Command_builder.build)
+  |> ignore;
+  let unicode_choice =
+    Command_builder.Choice.string ~name:(multibyte_string 100)
+      ~value:(multibyte_string 100) ()
+    |> ok "unicode choice"
+  in
+  check_string "builder unicode choice value"
+    (match Application_command.Choice.value unicode_choice with
+    | Application_command.Choice.String value -> value
+    | _ -> "")
+    (multibyte_string 100);
+  is_error "builder long unicode choice value"
+    (Command_builder.Choice.string ~name:"unicode" ~value:(multibyte_string 101)
+       ())
   |> ignore;
   let string_option =
     Command_builder.Option.string ~name:"s" ~description:"S" ()
