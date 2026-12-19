@@ -13,6 +13,7 @@
   channel
   client
   collection
+  command_builder
   component
   component_builder
   embed
