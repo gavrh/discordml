@@ -16,6 +16,7 @@ type t = {
     sw:Eio.Switch.t -> on_connection:(connection -> unit) -> Uri.t -> connection;
   sw : Eio.Switch.t;
   token : string;
+  endpoint : string;
   timeout : 'a. float -> (unit -> 'a) -> ('a, [ `Timeout ]) result;
   default_timeout : float;
   now : unit -> float;
@@ -30,7 +31,7 @@ let request_timeout : float = 30.
 let default_idle_timeout : float = 30.
 let default_max_connections : int = 2
 let max_response_body : int = 10_000_000
-let endpoint : string = "https://discord.com/api/v10"
+let default_endpoint : string = "https://discord.com/api/v10"
 
 let user_agent : string =
   "DiscordBot (https://github.com/gavrh/discordml, 0.1.0)"
@@ -112,13 +113,57 @@ let max_connections_from_env () =
 let idle_timeout_from_env () =
   positive_float_from_env "DISCORDML_REST_IDLE_TIMEOUT" default_idle_timeout
 
-let create ?(timeout = timeout_from_env ())
+let normalize_endpoint (raw : string) : string =
+  let endpoint = String.trim raw in
+  if endpoint = "" then invalid_arg "rest: endpoint must not be empty";
+  let uri = Uri.of_string endpoint in
+  let scheme =
+    match Uri.scheme uri with
+    | Some scheme -> String.lowercase_ascii scheme
+    | None ->
+        invalid_arg "rest: endpoint must be an absolute http:// or https:// URL"
+  in
+  if scheme <> "http" && scheme <> "https" then
+    invalid_arg
+      (Printf.sprintf "rest: endpoint must use http:// or https://: %s" endpoint);
+  (match Uri.host uri with
+  | Some host when host <> "" -> ()
+  | _ -> invalid_arg ("rest: endpoint must include a host: " ^ endpoint));
+  (match (Uri.query uri, Uri.fragment uri) with
+  | [], None
+    when (not (String.contains endpoint '?'))
+         && not (String.contains endpoint '#') ->
+      ()
+  | _ ->
+      invalid_arg
+        ("rest: endpoint must not include a query or fragment: " ^ endpoint));
+  let rec strip_trailing_slash value =
+    let length = String.length value in
+    if length > 0 && value.[length - 1] = '/' then
+      strip_trailing_slash (String.sub value 0 (length - 1))
+    else value
+  in
+  strip_trailing_slash endpoint
+
+let endpoint_from_env () =
+  match Sys.getenv_opt "DISCORDML_REST_ENDPOINT" with
+  | None -> default_endpoint
+  | Some value ->
+      let value = String.trim value in
+      if value = "" then default_endpoint else normalize_endpoint value
+
+let create ?endpoint ?(timeout = timeout_from_env ())
     ?(pooling = pooling_enabled_from_env ())
     ?(max_connections = max_connections_from_env ())
     ?(idle_timeout = idle_timeout_from_env ()) ~(sw : Eio.Switch.t)
     ~(net : 'a Eio.Net.t) ~(clock : 'b Eio.Time.clock) ~(token : string) () : t
     =
   Mirage_crypto_rng_unix.use_default ();
+  let endpoint =
+    match endpoint with
+    | Some endpoint -> normalize_endpoint endpoint
+    | None -> endpoint_from_env ()
+  in
   let https = https () in
   let connect ~sw ~on_connection uri =
     connect_uri ~sw ~net ~https ~on_connection uri
@@ -130,6 +175,7 @@ let create ?(timeout = timeout_from_env ())
     connect;
     sw;
     token;
+    endpoint;
     timeout = timeout_fn;
     default_timeout = timeout;
     now = (fun () -> Eio.Time.now clock);
@@ -335,7 +381,7 @@ let send (t : t) ?(headers = []) ?(body : string option)
     ?timeout ~(meth : string) (path : string) :
     (Cohttp.Response.t * string, failure) result =
   let timeout = Option.value timeout ~default:t.default_timeout in
-  let uri = Uri.of_string (endpoint ^ path) in
+  let uri = Uri.of_string (t.endpoint ^ path) in
   let content_type, body =
     if files = [] then
       (Option.value content_type ~default:"application/json", body)
