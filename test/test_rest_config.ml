@@ -195,6 +195,11 @@ let test_endpoint_rejection () =
       ("missing host", "http://");
       ("missing host with path", "https:///api/v10");
       ("protocol relative", "//example.test/api");
+      ("query string", "https://example.test/api/v10?key=1");
+      ("query string after slash", "https://example.test/api/v10/?key=1");
+      ("empty query", "https://example.test/api/v10/?");
+      ("fragment", "https://example.test/api/v10/#frag");
+      ("empty fragment", "https://example.test/api/v10/#");
     ];
   with_env [ ("DISCORDML_REST_ENDPOINT", "ftp://example.test/api") ]
   @@ fun () ->
